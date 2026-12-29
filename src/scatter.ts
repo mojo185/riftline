@@ -10,6 +10,8 @@ export const TREES: Prop[] = [];
 export const ROCKS: Prop[] = [];
 export const MARKERS: Prop[] = [];
 
+export const bendy = (kind: number, s: number) => kind > 1 && s < 1.05;
+
 const W = (NX - 1) * CELL, H = (NY - 1) * CELL;
 for (let k = 0; k < 60000 && TREES.length < 9500; k++) {
   const x = X0 + rnd() * W, y = Y0 + rnd() * H, d = roadDist(x, y, 0);
@@ -21,7 +23,8 @@ for (let k = 0; k < 60000 && TREES.length < 9500; k++) {
   if (x > 660 && x < 1130 && y > 930) continue; // dam en stuwmeer
   if (river(x, y)[0] < 16) continue;
   const kind = (rnd() * 4) | 0;
-  TREES.push({ x, y, z: z - 0.25, s: 0.75 + rnd() * 0.65, rot: rnd() * 6.28, kind, r: 0.4 });
+  const s = 0.75 + rnd() * 0.65, rot = rnd() * 6.28;
+  TREES.push({ x, y, z: z - 0.25, s, rot, kind, r: bendy(kind, s) ? 0 : 0.4 }); // jonge boompjes rijd je omver
 }
 for (let k = 0; k < 40000 && ROCKS.length < 1500; k++) {
   const e = EDGES[(rnd() * EDGES.length) | 0], i = (rnd() * e.n) | 0, st = stationAt(e, i);

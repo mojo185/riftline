@@ -4,9 +4,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import './style.css';
-import { World, toW, yawToW, type Quality } from './world';
+import { World, toW, type Quality } from './world';
 import { Fleet } from './cars';
 import { Fx } from './fx';
+import { Pace } from './pace';
 import { Controls } from './input';
 import { Sound } from './audio';
 import { $, Hud, fmt } from './hud';
@@ -41,7 +42,8 @@ function look(t: Timeline) {
 let composer: EffectComposer | null = null;
 if (!coarse) { composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })); composer.addPass(new RenderPass(scene, cam)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 1.0)); composer.addPass(new OutputPass()); }
 let pr = Math.min(devicePixelRatio, coarse ? 1.5 : 1.75);
-function size() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(pr); renderer.setSize(w, h, false); composer?.setPixelRatio(pr); composer?.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); fx.resize(h * pr); }
+const pace = new Pace(), prMax = pr;
+function size() { const w = innerWidth, h = innerHeight; pr = prMax * pace.level.k; fx.rate = pace.level.fx; renderer.setPixelRatio(pr); renderer.setSize(w, h, false); composer?.setPixelRatio(pr); composer?.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); fx.resize(h * pr); }
 addEventListener('resize', size);
 
 type Mode = 'menu' | 'count' | 'race' | 'done';
@@ -49,9 +51,9 @@ let mode: Mode = 'menu', paused = false, sim: Sim, me: Car, cls: ClassId = 'rall
 const camP = new THREE.Vector3(), camL = new THREE.Vector3(); let camYaw = 0;
 
 let net: Net | null = null, name = ''; try { name = localStorage.getItem('rl-naam') ?? ''; } catch { /* opslag geblokkeerd */ }
-function setup(m?: StartMsg) { sim = m && net ? new Sim(m.laps, null, m.seed, net.toSlots(m)) : new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); if (m && net) net.attach(sim, m); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.buildSections(sim.sections); look(0); }
+function setup(m?: StartMsg) { sim = m && net ? new Sim(m.laps, null, m.seed, net.toSlots(m)) : new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); if (m && net) net.attach(sim, m); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.buildSections(sim.sections); world.restore(); look(0); }
 function begin(m?: StartMsg) {
-  setup(m); mode = 'count'; countT = 3.6; paused = false; acc = 0; camYaw = me.yaw; camP.set(0, 0, 0); ui(''); $('hud').hidden = false; $('touch').hidden = !coarse; document.body.classList.add('racing'); sound.start();
+  setup(m); mode = 'count'; countT = 3.6; paused = false; acc = 0; camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); ui(''); ctl.phone = coarse; $('hud').hidden = false; $('touch').hidden = !coarse; document.body.classList.add('racing'); sound.start();
   if (coarse && document.fullscreenEnabled) document.documentElement.requestFullscreen().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
 }
 function toMenu() { net?.close(); net = null; toGarage(); menu(); }
@@ -67,7 +69,7 @@ function menu() {
   <div class="row">${[1, 2, 3].map((n) => `<button data-l="${n}" aria-pressed="${n === laps}">${n} ${n > 1 ? 'rondes' : 'ronde'}</button>`).join('')}</div>
   <button class="go" id="go">Start race</button>
   <div class="row"><button id="mk">Maak een kamer</button><button id="jn">Meedoen met code</button></div>
-  <p>${coarse ? 'Stuur links, gas en rem rechts. Een controller werkt ook.' : 'Pijltjes of WASD/ZQSD rijden, spatie handrem, R herstel, Esc pauze. Een controller werkt ook.'}</p></div>`);
+  <p>${coarse ? 'Gas gaat vanzelf. Stuur links, rem rechts. Met een controller geef je zelf gas.' : 'Pijltjes of WASD/ZQSD rijden, spatie handrem, R herstel, Esc pauze. Een controller werkt ook.'}</p></div>`);
   document.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => (b.onclick = () => { cls = b.dataset.c as ClassId; setup(); menu(); }));
   document.querySelectorAll<HTMLElement>('[data-l]').forEach((b) => (b.onclick = () => { laps = +b.dataset.l!; menu(); })); on('go', () => begin()); on('mk', () => ask(true)); on('jn', () => ask(false));
 }
@@ -119,7 +121,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && mod
 setInterval(() => { if (document.hidden && net && mode !== 'menu') { const n = performance.now(), d = Math.min(3, (n - last) / 1000); last = n; for (let k = 0; k < d * 30; k++) tick(1 / 30); } }, 250);
 
 function events(evs: SimEvent[]) {
-  fx.handle(evs, me.timeline);
+  fx.handle(evs, me.timeline, sim.cars, fleet);
   for (const e of evs) {
     if (e.type === 'section') {
       net?.sendEvent(e.ev);
@@ -133,11 +135,12 @@ function events(evs: SimEvent[]) {
     }
     if (e.car !== me) continue;
     if (e.type === 'portal') { flash = 1; $('flash').style.setProperty('--fc', me.timeline ? '#8fe9ff' : '#ffc58a'); sound.portal(); look(me.timeline); shake = 0.5; }
+    if (e.type === 'wreck') { sound.break_(); sound.crash(16); shake = 1; hud.msg('Total loss', 2); }
     if (e.type === 'crash') { sound.crash(e.power); shake = Math.max(shake, Math.min(0.9, e.power * 0.05)); }
     if (e.type === 'land') { sound.land(e.power); shake = Math.max(shake, Math.min(0.8, e.power * 0.055)); }
     if (e.type === 'anchorHit') { sound.crash(14); shake = 0.9; net?.sendHit(e.section, e.dmg); if (e.section.integrity > 0) hud.msg(`${e.section.label[me.timeline]} beschadigd: nog ${Math.round(e.section.integrity)}%`); }
     if (e.type === 'lap' && me.lap <= sim.laps) hud.msg(me.lap === sim.laps ? `Laatste ronde. ${fmt(e.time)}` : `Ronde ${me.lap}. ${fmt(e.time)}`);
-    if (e.type === 'recover') { camYaw = me.yaw; camP.set(0, 0, 0); }
+    if (e.type === 'recover') { camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); }
     if (e.type === 'finish') { mode = 'done'; $('hud').hidden = true; $('touch').hidden = true; resT = 0; results(); }
   }
 }
@@ -150,26 +153,22 @@ function camera(dt: number) {
     tmp.y = Math.max(tmp.y, height(tmp.x + 900, 650 - tmp.z, me.timeline) - 1490 + 0.8); cam.position.copy(tmp); cam.lookAt(p.x, p.y + 0.8 * big, p.z); cam.setViewOffset(innerWidth, innerHeight, -innerWidth * (innerWidth > 700 ? 0.17 : 0), 0, innerWidth, innerHeight); cam.fov = 48; cam.updateProjectionMatrix(); return;
   }
   if (cam.view?.enabled) cam.clearViewOffset();
-  // De camera volgt een mengsel van neus en rijrichting, zodat driften leesbaar blijft.
-  const mv = Math.atan2(me.vy, me.vx), fwd = Math.cos(me.yaw) * me.vx + Math.sin(me.yaw) * me.vy; let goal = me.yaw; if (fwd > 6) goal += Math.atan2(Math.sin(mv - me.yaw), Math.cos(mv - me.yaw)) * 0.45;
-  camYaw += Math.atan2(Math.sin(goal - camYaw), Math.cos(goal - camYaw)) * (1 - Math.exp(-dt * 5.5));
-  const th = yawToW(camYaw), d = (5.6 + sp * 0.03) * big, fx_ = Math.sin(th), fz = Math.cos(th); tmp.set(p.x - fx_ * d, p.y + 2.15 * big + 0.25, p.z - fz * d);
-  if (camP.lengthSq() === 0) { camP.copy(tmp); camL.set(p.x, p.y + 1, p.z); }
-  camP.x = tmp.x; camP.z = tmp.z; camP.y += (tmp.y - camP.y) * (1 - Math.exp(-dt * 9)); const g = height(camP.x + 900, 650 - camP.z, me.timeline) - 1490 + 1.0; if (camP.y < g) camP.y = g;
-  camL.y += (p.y + 1.15 * big - camL.y) * (1 - Math.exp(-dt * 14)); cam.position.copy(camP); cam.lookAt(p.x + fx_ * 5, camL.y + 0.1, p.z + fz * 5);
-  shake *= Math.exp(-dt * 4.5); const sh = shake * 0.16 + (me.grounded ? sp * 0.00022 * me.edge.rough[me.timeline] : 0); cam.position.x += (Math.random() - 0.5) * sh; cam.position.y += (Math.random() - 0.5) * sh; cam.rotation.z += (Math.random() - 0.5) * sh * 0.1 - me.yawRate * sp * 0.0006;
-  cam.fov = (innerHeight > innerWidth ? 78 : 60) + Math.min(14, sp * 0.3); cam.updateProjectionMatrix();
+  // Camera uit Dustbreak: strak achter de wagen, en hij kijkt een stuk mee de slip in.
+  const hy = Math.atan2(me.body.f[0], me.body.f[2]), vy = sp > 5 && me.body.speed > 0 ? Math.atan2(me.vx, -me.vy) : hy, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), snap = camP.lengthSq() === 0;
+  if (!me.body.wrecked) camYaw += wrap(hy + THREE.MathUtils.clamp(wrap(vy - hy), -0.7, 0.7) * 0.55 - camYaw) * (snap ? 1 : 1 - Math.exp(-dt * 6.5));
+  const sy = Math.sin(camYaw), cy = Math.cos(camYaw), d = (big > 1 ? 8.1 : me.spec.id === 'buggy' ? 5.6 : 6.1) * (1 + 0.1 * (sp / 45)) * (cam.aspect < 0.9 ? 1.35 : 1), k = snap ? 1 : 1 - Math.exp(-dt * 16), ky = snap ? 1 : 1 - Math.exp(-dt * 8);
+  tmp.set(p.x - sy * d, p.y + 1.75 * big + me.body.ride, p.z - cy * d); tmp2.set(p.x + sy * 5, p.y + 1.05 * big + me.body.ride * 0.6, p.z + cy * 5);
+  camP.x += (tmp.x - camP.x) * k; camP.z += (tmp.z - camP.z) * k; camP.y += (tmp.y - camP.y) * ky; camL.x += (tmp2.x - camL.x) * k; camL.z += (tmp2.z - camL.z) * k; camL.y += (tmp2.y - camL.y) * ky;
+  const g = height(camP.x + 900, 650 - camP.z, me.timeline) - 1490 + 0.9; if (camP.y < g) camP.y = g; cam.position.copy(camP); cam.lookAt(camL);
+  shake *= Math.exp(-dt * 4.5); const sh = shake * 0.16; cam.position.x += (Math.random() - 0.5) * sh; cam.position.y += (Math.random() - 0.5) * sh; cam.rotation.z += (Math.random() - 0.5) * sh * 0.1;
+  cam.fov = (innerHeight > innerWidth ? 76 : 60) + THREE.MathUtils.smoothstep(sp, 8, 50) * 16; cam.updateProjectionMatrix();
 }
 
-let last = 0, slow = 0, fast = 0;
-function adapt(ms: number) { // resolutie zakt als het toestel het niet bijhoudt
-  if (document.hidden || ms > 250) return; if (ms > 24) { slow++; fast = 0; } else { fast++; slow = Math.max(0, slow - 0.4); }
-  if (slow > 45 && pr > 0.6) { pr = Math.max(0.6, pr * 0.85); slow = 0; size(); }
-}
+let last = 0;
 const DT = 1 / 60;
 function frame(now: number) {
   requestAnimationFrame(frame); const raw = now - last; last = now; const dt = Math.min(0.1, raw / 1000);
-  if (paused && !net) return; adapt(raw); tick(dt); if (composer) composer.render(); else renderer.render(scene, cam);
+  if (paused && !net) return; if (!document.hidden && mode === 'race' && pace.step(raw, now)) size(); tick(dt); if (composer) composer.render(); else renderer.render(scene, cam);
 }
 function tick(dt: number) {
   const inp = ctl.read(dt);
@@ -178,9 +177,9 @@ function tick(dt: number) {
     acc += dt; while (acc >= DT) { acc -= DT; if (!me.finished && !auto) me.input = paused ? { throttle: 0, brake: 0, steer: 0, hand: false } : { ...inp }; sim.step(DT); net?.tick(DT); fleet.store(sim.cars); if (sim.events.length) events(sim.events); }
     if (mode === 'done') { resT += dt; if (resT > 1) { resT = 0; const f = document.activeElement?.id; results(); if (f) $(f)?.focus(); } }
   }
-  world.syncSections(sim.sections, dt); fleet.update(sim.cars, acc / DT, dt, shown, me, world); if (mode === 'menu') fleet.views.forEach((v, i) => (v.root.visible = sim.cars[i] === me)); camera(dt); fx.update(sim.cars, shown, dt, cam.position); world.update(cam.position, shown, dt);
+  world.syncSections(sim.sections, dt); world.knock(sim.cars, shown, dt, (l) => { fx.burst(l.x, l.y, l.z + 0.5, l.tree ? 7 : 3, 1, shown); if (Math.hypot(l.x - me.x, l.y - me.y) < 5) { sound.crash(l.tree ? 7 : 4); shake = Math.max(shake, l.tree ? 0.35 : 0.15); } }); fleet.update(sim.cars, acc / DT, dt, shown, me, world); if (mode === 'menu') fleet.views.forEach((v, i) => (v.root.visible = sim.cars[i] === me)); camera(dt); fx.update(sim.cars, shown, dt, cam.position); world.update(cam.position, shown, dt);
   // Schaduwbeeld volgt de speler in vaste stappen, anders trillen de randen.
-  const l = LOOK[shown], st = (R * 2) / Q.shadow * 8; toW(me.x + Math.cos(camYaw) * R * 0.55, me.y + Math.sin(camYaw) * R * 0.55, me.z, tmp2); tmp2.set(Math.round(tmp2.x / st) * st, Math.round(tmp2.y / st) * st, Math.round(tmp2.z / st) * st); sun.target.position.copy(tmp2); sun.position.copy(tmp2).addScaledVector(l.sun, 210);
+  const l = LOOK[shown], st = (R * 2) / Q.shadow * 8; toW(me.x + Math.cos(me.yaw) * R * 0.55, me.y + Math.sin(me.yaw) * R * 0.55, me.z, tmp2); tmp2.set(Math.round(tmp2.x / st) * st, Math.round(tmp2.y / st) * st, Math.round(tmp2.z / st) * st); sun.target.position.copy(tmp2); sun.position.copy(tmp2).addScaledVector(l.sun, 210);
   if (flash > 0) { flash = Math.max(0, flash - dt * 1.7); $('flash').style.opacity = String(flash * flash); }
   if (mode === 'race' || mode === 'count') hud.update(sim, me, dt); sound.engine(me, !paused && (mode === 'race' || mode === 'count'));
 }
@@ -198,7 +197,7 @@ async function boot() {
 function debug() {
   Object.assign(window, { rift: {
     begin, get sim() { return sim; }, get me() { return me; }, get net() { return net; }, get mode() { return mode; }, tick, set auto(v: boolean) { auto = v; me.bot = v; }, info: () => renderer.info.render,
-    at(st: number, t: Timeline, v = 25) { const i = Math.round((st / road.to) * (road.n - 1)); mode = 'race'; sim.started = true; me.timeline = t; me.x = road.x[i]; me.y = road.y[i]; me.z = height(me.x, me.y, t); me.yaw = Math.atan2(road.ty[i], road.tx[i]); me.vx = road.tx[i] * v; me.vy = road.ty[i] * v; me.progress += st - me.station; me.station = me.prevStation = st; look(t); camYaw = me.yaw; camP.set(0, 0, 0); me.lastPortal = sim.time; },
+    at(st: number, t: Timeline, v = 25) { const i = Math.round((st / road.to) * (road.n - 1)); mode = 'race'; sim.started = true; me.timeline = t; me.x = road.x[i]; me.y = road.y[i]; me.yaw = Math.atan2(road.ty[i], road.tx[i]); me.body.place(me.x, me.y, height(me.x, me.y, t), me.yaw, v); me.progress += st - me.station; me.station = me.prevStation = st; look(t); camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); me.lastPortal = sim.time; },
     run(sec: number) { for (let k = 0; k < sec * 30; k++) tick(1 / 30); if (composer) composer.render(); else renderer.render(scene, cam); },
   } });
 }

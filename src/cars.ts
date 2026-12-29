@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { A, toW, yawToW, type World } from './world';
-import type { Car, ClassId } from './sim';
+import { A, type World } from './world';
+import { Dents, refine } from './dents';
+import { height } from './terrain';
+import { SPECS, type Car, type ClassId, type Hit } from './sim';
 import type { Timeline } from './track';
 
 type Wheel = { x: number; y: number; z: number; node: string; r: number; front: boolean };
 const four = (x: number, zf: number, zr: number, y: number, nf: string, nr: string, xr = x, yr = y): Wheel[] => [1, -1].flatMap((s) => [
   { x: s * x, y, z: zf, node: nf, r: y, front: true }, { x: s * xr, y: yr, z: zr, node: nr, r: yr, front: false }]);
 const WHEELS: Record<ClassId, Wheel[]> = {
-  rally: four(0.88, 1.34, -1.34, 0.42, 'w_rally', 'w_rally'),
+  rally: four(0.88, 1.34, -1.34, 0.42, 'w_rally', 'w_rally'), // zelfde plek als in SPECS
   buggy: four(0.96, 1.36, -1.3, 0.45, 'w_buggy_f', 'w_buggy_r', 0.98, 0.5),
   truck: four(1.02, 1.72, -1.55, 0.62, 'w_truck', 'w_truck'),
 };
@@ -18,18 +20,24 @@ const BREACH = [[1640, 1820], [2870, 2990], [4150, 4300]];
 export class CarView {
   root = new THREE.Group(); body = new THREE.Group();
   wheels: { o: THREE.Object3D; spin: THREE.Object3D; w: Wheel }[] = [];
-  spin = 0; prev = new Float64Array(6); cur = new Float64Array(6); bob = 0; bobV = 0; lean = 0; dive = 0; lastV = 0;
+  prev = new Float64Array(7); cur = new Float64Array(7); q = new THREE.Quaternion(); lost = 0; smoke = 0;
+  dents!: Dents;
   tail!: THREE.MeshStandardMaterial; mats: THREE.MeshStandardMaterial[] = []; ghosted = false;
   dirt = { value: 0 };
 }
 
 export class Fleet {
   group = new THREE.Group(); views: CarView[] = [];
+  private debris: { o: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; r: number; t: number; tl: Timeline }[] = []; private shard = new THREE.TetrahedronGeometry(0.16);
   private nodes = new Map<string, THREE.Object3D>();
   private ghostMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.9, 1.25), transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
   async load() {
     const g = await new GLTFLoader().loadAsync(A + 'vehicles.glb'); g.scene.updateMatrixWorld(true);
-    for (const o of g.scene.children) { o.position.set(0, 0, 0); this.nodes.set(o.name, o); }
+    for (const o of g.scene.children) {
+      o.position.set(0, 0, 0); this.nodes.set(o.name, o); if (!(o.name in SPECS)) continue;
+      // Plaatwerk fijner verdelen, zodat deuken er echt in passen.
+      o.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && /paint|trim|glass/.test(m.material.name)) { m.geometry = refine(m.geometry, 0.34); m.userData.soft = true; } });
+    }
   }
 
   make(cls: ClassId, color: number, shadow = true) {
@@ -46,9 +54,10 @@ export class Fleet {
       return m;
     };
     const copy = (name: string) => { const c = this.nodes.get(name)!.clone(true); c.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.material = Array.isArray(m.material) ? m.material.map(mat) : mat(m.material); m.userData.mat = m.material; m.castShadow = shadow; m.receiveShadow = true; } }); return c; };
-    v.body.add(copy(cls)); v.root.add(v.body);
+    const shell = copy(cls), soft: THREE.BufferGeometry[] = []; shell.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.soft) { m.geometry = m.geometry.clone(); soft.push(m.geometry); } }); v.dents = new Dents(soft, cls === 'truck' ? 0.38 : 0.3);
+    v.body.add(shell); v.root.add(v.body);
     for (const w of WHEELS[cls]) { const o = new THREE.Group(), spin = new THREE.Group(), m = copy(w.node); if (w.x < 0) m.rotation.y += Math.PI; spin.add(m); o.add(spin); o.position.set(w.x, w.y, w.z); v.root.add(o); v.wheels.push({ o, spin, w }); }
-    v.root.rotation.order = 'YXZ'; return v;
+    return v;
   }
   /** Modder en stof: onderaan dichter, groeit tijdens de race. */
   private dirty(m: THREE.MeshStandardMaterial, v: CarView) {
@@ -66,33 +75,43 @@ export class Fleet {
   }
 
   build(cars: Car[], shadow: boolean) {
-    for (const v of this.views) { v.root.removeFromParent(); v.mats.forEach((m) => m.dispose()); }
+    for (const v of this.views) { v.root.removeFromParent(); v.mats.forEach((m) => m.dispose()); } this.clear();
     this.views = cars.map((c) => { const v = this.make(c.spec.id, c.color, shadow); this.group.add(v.root); this.snap(c, v); return v; });
   }
   private snap(c: Car, v: CarView) { this.read(c, v.cur); v.prev.set(v.cur); }
-  private read(c: Car, a: Float64Array) { a[0] = c.x; a[1] = c.y; a[2] = c.z; a[3] = c.yaw; a[4] = c.pitch; a[5] = c.roll; }
+  private read(c: Car, a: Float64Array) { const b = c.body; a[0] = b.p[0]; a[1] = b.p[1]; a[2] = b.p[2]; for (let k = 0; k < 4; k++) a[3 + k] = b.q[k]; }
   /** Na elke simulatiestap. */
-  store(cars: Car[]) { cars.forEach((c, i) => { const v = this.views[i]; v.prev.set(v.cur); this.read(c, v.cur); if (Math.hypot(v.cur[0] - v.prev[0], v.cur[1] - v.prev[1]) > 5) v.prev.set(v.cur); }); }
+  store(cars: Car[]) { cars.forEach((c, i) => { const v = this.views[i]; v.prev.set(v.cur); this.read(c, v.cur); if (Math.hypot(v.cur[0] - v.prev[0], v.cur[2] - v.prev[2]) > 5) v.prev.set(v.cur); }); }
 
+  private q2 = new THREE.Quaternion(); private tmp = new THREE.Vector3();
   update(cars: Car[], a: number, dt: number, tl: Timeline, focus: Car, world: World) {
     cars.forEach((c, i) => {
-      const v = this.views[i], p = v.prev, q = v.cur, l = (k: number) => p[k] + (q[k] - p[k]) * a;
-      toW(l(0), l(1), l(2), v.root.position); v.root.rotation.set(-l(4), yawToW(l(3)), l(5));
+      const v = this.views[i], p = v.prev, q = v.cur, l = (k: number) => p[k] + (q[k] - p[k]) * a, b = c.body, ch = b.s;
+      v.q.set(p[3], p[4], p[5], p[6]).slerp(this.q2.set(q[3], q[4], q[5], q[6]), a); v.root.quaternion.copy(v.q);
+      this.tmp.set(0, -b.ride, 0).applyQuaternion(v.q); v.root.position.set(l(0) - 900 + this.tmp.x, l(1) - 1490 + this.tmp.y, l(2) + 650 + this.tmp.z);
       const same = c.timeline === tl, br = !same && BREACH.some(([s, e]) => c.station > s && c.station < e && focus.station > s - 60 && focus.station < e + 60);
-      v.root.visible = same || br;
-      if (!v.root.visible) return;
+      v.root.visible = same || br; if (!v.root.visible) return;
       if (br !== v.ghosted) { v.ghosted = br; v.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.material = br ? this.ghostMat : m.userData.mat; m.castShadow = !br; } }); }
       if (c.ghost > 0 && Math.floor(world.uni.uTime.value * 9) % 2) v.root.visible = false;
-      const f = Math.cos(c.yaw) * c.vx + Math.sin(c.yaw) * c.vy, acc = (f - v.lastV) / Math.max(dt, 0.004); v.lastV = f;
-      // Vering: klap bij landen, wat gewiebel op ruw terrein, rollen en duiken.
-      const rough = c.grounded ? Math.min(1, Math.abs(f) / 22) * c.edge.rough[c.timeline] * 0.011 : 0;
-      const target = c.grounded ? -c.landing * 0.24 : 0.1; v.bobV += ((target - v.bob) * 190 - v.bobV * 15) * Math.min(dt, 0.02); v.bobV += (Math.random() - 0.5) * rough * 26 * Math.min(1, dt * 60); v.bob += v.bobV * Math.min(dt, 0.02);
-      v.lean += (THREE.MathUtils.clamp(c.yawRate * f * 0.0052, -0.09, 0.09) - v.lean) * Math.min(1, dt * 6); v.dive += (THREE.MathUtils.clamp(-acc * 0.0035, -0.045, 0.06) - v.dive) * Math.min(1, dt * 6);
-      v.body.position.y = v.bob; v.body.rotation.set(v.dive, 0, -v.lean);
-      v.spin += (f * dt) / v.wheels[0].w.r;
-      for (const w of v.wheels) { w.spin.rotation.x = v.spin; if (w.w.front) w.o.rotation.y = -c.steerPos * 0.42; w.o.position.y = w.w.y + (c.grounded ? (Math.random() - 0.5) * rough * 0.6 : -0.12); }
-      v.tail.emissiveIntensity = c.input.brake > 0 || c.input.hand ? 5 : 0.9;
-      const wet = c.z < 1494.5 && c.timeline === 0; v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (Math.abs(f) / 45) * 0.009) * dt, 0.05, 0.85);
+      const st = c.remote ? c.steerPos : b.steer;
+      v.wheels.forEach((w, k) => { const n = b.wheels.find((u) => u.front === w.w.front && u.x > 0 === w.w.x > 0)!; w.spin.rotation.x = n.spin; if (w.w.front) w.o.rotation.y = -st; w.o.position.y = b.ride + 0.13 - ch.L + n.comp; w.o.visible = !(v.lost & (1 << k)); });
+      const f = Math.abs(b.speed); v.tail.emissiveIntensity = b.wrecked ? 0 : c.input.brake > 0 || c.input.hand ? 5 : 0.9;
+      const wet = c.z < 1494.5 && c.timeline === 0; v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
     });
+    for (let i = this.debris.length - 1; i >= 0; i--) { // losse wielen en scherven
+      const d = this.debris[i]; d.t -= dt; d.o.visible = d.tl === tl; if (d.t < 0) { d.o.removeFromParent(); this.debris.splice(i, 1); continue; }
+      d.v.y -= 13.5 * dt; d.o.position.addScaledVector(d.v, dt); const s = d.w.length(); if (s > 0.01) d.o.quaternion.premultiply(this.q2.setFromAxisAngle(this.tmp.copy(d.w).divideScalar(s), s * dt));
+      const g = height(d.o.position.x + 900, 650 - d.o.position.z, d.tl) - 1490 + d.r; if (d.o.position.y < g) { d.o.position.y = g; if (d.v.y < 0) d.v.y *= -0.42; const k = Math.exp(-dt * 3); d.v.x *= k; d.v.z *= k; d.w.multiplyScalar(k); }
+    }
   }
+  dent(i: number, h: Hit) { this.views[i].dents.hit(h.x, h.y, h.z, h.nx, h.ny, h.nz, h.a); }
+  /** Total loss: een of twee wielen en scherven vliegen eraf. */
+  wreck(i: number, c: Car, n: number) {
+    const v = this.views[i], V = new THREE.Vector3(c.vx, c.vz, -c.vy), R = () => Math.random() - 0.5, a = (Math.random() * 4) | 0; v.root.updateMatrixWorld(true);
+    const add = (o: THREE.Object3D, r: number, t: number, push: number) => { this.group.add(o); this.debris.push({ o, v: V.clone().multiplyScalar(0.7).add(new THREE.Vector3(R() * push, 3 + Math.random() * push * 0.6, R() * push)), w: new THREE.Vector3(R() * 18, R() * 18, R() * 18), r, t, tl: c.timeline }); };
+    for (const k of [a, (a + 1 + ((Math.random() * 2) | 0)) % 4]) { if (v.lost & (1 << k)) continue; const w = v.wheels[k], o = w.spin.clone(); w.spin.matrixWorld.decompose(o.position, o.quaternion, o.scale); v.lost |= 1 << k; add(o, w.w.r, 7, 9); }
+    const m = v.mats.find((q) => q.name.startsWith('paint'))!; for (let k = 0; k < n; k++) { const o = new THREE.Mesh(this.shard, m); o.scale.set(0.5 + Math.random() * 1.8, 0.25, 0.5 + Math.random() * 1.4); o.position.copy(v.root.position).add(new THREE.Vector3(R() * 1.6, 0.8, R() * 1.6)); add(o, 0.08, 4 + Math.random() * 2, 14); }
+  }
+  repair(i: number) { const v = this.views[i]; v.lost = 0; v.dents.reset(); }
+  clear() { for (const d of this.debris) d.o.removeFromParent(); this.debris.length = 0; }
 }

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EDGES, PORTALS, edgeById, main, stationAt, wAt, zAt, type Timeline } from './track';
 import { CELL, FIELD, NX, NY, X0, Y0, fbm, height, ridged, river, sstep } from './terrain';
-import { MARKERS, ROCKS, TREES, type Prop } from './scatter';
-import { blockers, portalIndex, portalPosts } from './sim';
+import { MARKERS, ROCKS, TREES, bendy, type Prop } from './scatter';
+import { blockers, portalIndex, portalPosts, type Car } from './sim';
 import { isOpen, type Section } from './sections';
 
 /** Baancoördinaten (Z omhoog) naar Three.js (Y omhoog). */
@@ -13,7 +13,12 @@ export const yawToW = (yaw: number) => yaw + Math.PI / 2; // neus van de modelle
 export interface Quality { mobile: boolean; shadow: number; trees: number; lod: number; particles: number }
 export const A = import.meta.env.BASE_URL + 'assets/';
 
+/** Paaltje of jong boompje dat je omver kunt rijden. Alleen beeld, dus elk toestel rekent het zelf uit. */
+interface Loose { x: number; y: number; z: number; at: [THREE.InstancedMesh, number, THREE.Matrix4][]; t: number; ax: THREE.Vector3; tree: boolean }
+
 export class World {
+  private loose = new Map<number, Loose[]>(); private falling: Loose[] = []; private felled: Loose[] = [];
+  private addLoose(l: Loose) { const k = Math.floor(l.x / 10) * 4096 + Math.floor(l.y / 10), g = this.loose.get(k); if (g) g.push(l); else this.loose.set(k, [l]); }
   group = new THREE.Group();
   sides: [THREE.Group, THREE.Group] = [new THREE.Group(), new THREE.Group()];
   uni = { uFuture: { value: 0 }, uTime: { value: 0 } };
@@ -210,7 +215,7 @@ export class World {
     for (const [k, l] of by) {
       const kind = +k.split('|')[0], keep = l.filter((_, i) => (i % 10) / 10 < this.q.trees); if (!keep.length) continue;
       const im = new THREE.InstancedMesh(geos[kind], mat, keep.length); im.castShadow = !this.q.mobile;
-      keep.forEach((t, i) => { toW(t.x, t.y, t.z, p); im.setMatrixAt(i, m4.compose(p, qn.setFromAxisAngle(up, t.rot), sc.set(t.s * 1.15, t.s, t.s * 1.15))); im.setColorAt(i, col.setHSL(0.13 + (t.rot % 1) * 0.06, 0.12, 0.62 + (t.s - 0.75) * 0.35)); });
+      keep.forEach((t, i) => { toW(t.x, t.y, t.z, p); im.setMatrixAt(i, m4.compose(p, qn.setFromAxisAngle(up, t.rot), sc.set(t.s * 1.15, t.s, t.s * 1.15))); if (bendy(t.kind, t.s)) this.addLoose({ x: t.x, y: t.y, z: t.z, at: [[im, i, m4.clone()]], t: 0, ax: new THREE.Vector3(), tree: true }); im.setColorAt(i, col.setHSL(0.13 + (t.rot % 1) * 0.06, 0.12, 0.62 + (t.s - 0.75) * 0.35)); });
       im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone() }); this.group.add(im);
     }
   }
@@ -226,8 +231,9 @@ export class World {
   }
 
   private markers() {
+    const posts: Loose[] = MARKERS.map((k) => ({ x: k.x, y: k.y, z: k.z, at: [], t: 0, ax: new THREE.Vector3(), tree: false })); posts.forEach((l) => this.addLoose(l));
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-    const add = (t: Timeline, g: THREE.BufferGeometry, m: THREE.Material, dy: number) => { const im = new THREE.InstancedMesh(g, m, MARKERS.length); MARKERS.forEach((k, i) => { toW(k.x, k.y, k.z + dy, p); im.setMatrixAt(i, m4.compose(p, q.setFromAxisAngle(up, yawToW(k.rot) + (k.kind ? 0.06 : -0.06)), one)); }); im.computeBoundingSphere(); im.castShadow = !this.q.mobile; this.sides[t].add(im); };
+    const add = (t: Timeline, g: THREE.BufferGeometry, m: THREE.Material, dy: number) => { const im = new THREE.InstancedMesh(g, m, MARKERS.length); MARKERS.forEach((k, i) => { toW(k.x, k.y, k.z + dy, p); im.setMatrixAt(i, m4.compose(p, q.setFromAxisAngle(up, yawToW(k.rot) + (k.kind ? 0.06 : -0.06)), one)); posts[i].at.push([im, i, m4.clone()]); }); im.computeBoundingSphere(); im.castShadow = !this.q.mobile; this.sides[t].add(im); };
     add(0, new THREE.BoxGeometry(0.09, 1.3, 0.09), this.wood, 0.55); add(0, new THREE.BoxGeometry(0.11, 0.2, 0.11), new THREE.MeshStandardMaterial({ color: 0xd9571a, roughness: 0.7 }), 1.02);
     add(1, new THREE.BoxGeometry(0.12, 1.1, 0.16), this.steel, 0.45); add(1, new THREE.BoxGeometry(0.13, 0.34, 0.05), this.cyan, 0.8);
   }
@@ -346,6 +352,21 @@ export class World {
       const on = s.state === 'DESTRUCTION_PENDING' || s.state === 'EFFECT_ARMED';
       a.lines.forEach((l, k) => { l.visible = on; (l.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.4 * Math.abs(Math.sin(this.uni.uTime.value * (s.state === 'EFFECT_ARMED' ? 14 : 3) + k * 2)); });
     }
+  }
+
+  restore() { for (const l of [...this.felled, ...this.falling]) { l.t = 0; this.pose(l, 0); } this.felled.length = this.falling.length = 0; }
+  private rot = new THREE.Matrix4(); private mv = new THREE.Matrix4();
+  private pose(l: Loose, a: number) { const X = l.x - 900, Y = l.z - 1490, Z = 650 - l.y; for (const [im, i, m] of l.at) { this.mv.makeTranslation(X, Y, Z).multiply(a ? this.rot.makeRotationAxis(l.ax, a) : this.rot.identity()).multiply(new THREE.Matrix4().makeTranslation(-X, -Y, -Z)).multiply(m); im.setMatrixAt(i, this.mv); im.instanceMatrix.needsUpdate = true; } }
+  /** Rijdt er een wagen tegen iets loszittends aan, dan valt het in de rijrichting om. */
+  knock(cars: Car[], t: Timeline, dt: number, hit: (l: Loose) => void) {
+    for (const c of cars) {
+      if (c.timeline !== t || Math.abs(c.vx) + Math.abs(c.vy) < 3) continue; const gx = Math.floor(c.x / 10), gy = Math.floor(c.y / 10), r = c.spec.halfW + 0.35;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const l of this.loose.get((gx + a) * 4096 + gy + b) ?? []) {
+        if (l.t) continue; const dx = l.x - c.x, dy = l.y - c.y, f = dx * Math.cos(c.yaw) + dy * Math.sin(c.yaw), s = dy * Math.cos(c.yaw) - dx * Math.sin(c.yaw); if (Math.abs(f) > c.spec.halfL + 0.8 || Math.abs(s) > r || Math.abs(l.z - c.z) > 2) continue;
+        const v = Math.hypot(c.vx, c.vy); l.ax.set(-c.vy / v, 0, -c.vx / v); l.t = 0.001; this.falling.push(l); hit(l);
+      }
+    }
+    for (let i = this.falling.length - 1; i >= 0; i--) { const l = this.falling[i]; l.t += dt * (l.tree ? 2.2 : 4.5); this.pose(l, Math.min(1, l.t * l.t) * 1.46); if (l.t >= 1) { this.falling.splice(i, 1); this.felled.push(l); } }
   }
 
   update(cam: THREE.Vector3, t: Timeline, dt: number) {

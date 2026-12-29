@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EDGES, LAP, main, nearest, wAt, zAt, type Timeline } from '../src/track';
 import { height } from '../src/terrain';
-import { Sim } from '../src/sim';
+import { SPECS, Sim } from '../src/sim';
+import { Body } from '../src/body';
 import { createSections, isOpen, stepSections, type Racer } from '../src/sections';
 
 describe('baan', () => {
@@ -64,6 +65,15 @@ describe('race met acht bots', () => {
     console.log(seed, s.ranking.map((c) => `${c.spec.id} ${c.finished.toFixed(1)}/${c.bestLap.toFixed(1)} d${c.damage.toFixed(0)} p${(c.progress / LAP).toFixed(2)}`).join(' | '), { recovers, portals }, [...used].join(' '), where.join(' '));
     expect(s.cars.every((c) => c.finished > 0)).toBe(true);
     expect(recovers).toBeLessThan(12); expect(portals).toBeGreaterThan(0);
-    const best = Math.min(...s.cars.map((c) => c.bestLap)); expect(best).toBeGreaterThan(120); expect(best).toBeLessThan(190);
+    const best = Math.min(...s.cars.map((c) => c.bestLap)); expect(best).toBeGreaterThan(115); expect(best).toBeLessThan(190);
   }, 60000);
+});
+
+describe('sturen', () => {
+  it.each(['buggy', 'rally', 'truck'] as const)('%s reageert snel en blijft beheersbaar', (cls) => {
+    const c = new Body(SPECS[cls].chassis), i = Math.round(100 / main.step), m = main; c.place(m.x[i], m.y[i], height(m.x[i], m.y[i], 0), Math.atan2(m.ty[i], m.tx[i]), 28);
+    const yr = () => c.w[0] * c.u[0] + c.w[1] * c.u[1] + c.w[2] * c.u[2], go = (sec: number, steer: number) => { for (let k = 0; k < sec * 120; k++) c.step(1 / 120, { throttle: 1, brake: 0, steer, hand: false }, 0, 1, 40); };
+    go(0.3, 0); const a = yr(); go(0.25, 1); const right = yr() - a; go(0.35, -1); const left = yr();
+    expect(right).toBeLessThan(-0.45); expect(left).toBeGreaterThan(0.1); expect(c.u[1]).toBeGreaterThan(0.7); expect(c.wrecked).toBe(0);
+  });
 });

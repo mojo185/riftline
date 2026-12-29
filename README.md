@@ -14,7 +14,7 @@ Speel op https://mojo185.github.io/riftline/
 | Herstel | R | Y |
 | Pauze | Esc | Start |
 
-Op een telefoon staan de knoppen op het scherm.
+Op een telefoon gaat het gas vanzelf en staan de knoppen op het scherm.
 
 ## Samen rijden
 
@@ -28,6 +28,8 @@ npm run dev
 npm test
 npm run build
 ```
+
+De rijtechniek (`src/body.ts`), de deuken (`src/dents.ts`) en de tempobewaker (`src/pace.ts`) komen uit [Dustbreak](https://github.com/mojo185/dustbreak).
 
 `src/sim.ts`, `src/track.ts`, `src/terrain.ts` en `src/sections.ts` bevatten de spelregels en draaien zonder beeld. De rest tekent, klinkt en leest de besturing. De modellen en texturen komen uit `tools/` (Blender). Elke push naar `main` test, bouwt en publiceert de game.
 
