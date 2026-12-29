@@ -1,8 +1,8 @@
-import { EDGES, J8_GAP, J8_LIP, PORTALS, wAt, zAt, type Timeline } from './track';
+import { EDGES, J8_GAP, J8_LIP, TRACK, WALL, onTrack, wAt, zAt, type Edge, type Timeline } from './track';
 
 /** Hoogteveld van 1.800 x 1.300 m plus een rand, om de 2 m. */
 export const CELL = 2, X0 = -100, Y0 = -100, NX = 1001, NY = 751;
-export const WATER_LAKE = 1571, WATER_FORD = 1494.4;
+export let WATER_FORD = 1494.4;
 
 const P = new Uint8Array(512);
 { let s = 1337; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647); const a = Array.from({ length: 256 }, (_, i) => i); for (let i = 255; i > 0; i--) { const j = (r() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } for (let i = 0; i < 512; i++) P[i] = a[i & 255]; }
@@ -82,12 +82,39 @@ function build(t: Timeline): Field {
     }
     h[k] = v; road[k] = d;
   }
-  // Rivierbedding onder de weg door bij de doorwaadbare plaats hoeft niet: die ligt al op waterpeil.
-  void PORTALS;
   return { h, road };
 }
 
-export const FIELD: [Field, Field] = [build(0), build(1)];
+/** Stad: straatniveau met zee en havenbekken, en wegen die eronderdoor of erboven gaan. */
+export const seaAt = (x: number, y: number) => y < 110 || (y < 170 && x > 620 && x < 840) || (x > 1180 && x < 1720 && y < 610);
+function city(t: Timeline): Field {
+  const N = NX * NY, h = new Float32Array(N), road = new Float32Array(N).fill(60), sw = new Float32Array(N), sz = new Float32Array(N), d1 = new Float32Array(N), z1 = new Float32Array(N), mark = new Int32Array(N).fill(-1), R = 30;
+  EDGES.forEach((e: Edge, id) => {
+    if (e.only !== undefined && e.only !== t) return; const cells: number[] = [];
+    for (let i = 0; i < e.n; i++) {
+      const hw = wAt(e, i, t) / 2, x = e.x[i], y = e.y[i], z = zAt(e, i, t), rr = i % 4 ? hw + 8 : R, j = Math.min(e.n - 1, i + 1), q = (zAt(e, j, t) - z) / e.step, slope = Math.abs(q) > 0.6 ? 0 : q;
+      const x1 = Math.max(0, Math.ceil((x - rr - X0) / CELL)), x2 = Math.min(NX - 1, Math.floor((x + rr - X0) / CELL)), y1 = Math.max(0, Math.ceil((y - rr - Y0) / CELL)), y2 = Math.min(NY - 1, Math.floor((y + rr - Y0) / CELL));
+      for (let iy = y1; iy <= y2; iy++) for (let ix = x1; ix <= x2; ix++) {
+        const dx = X0 + ix * CELL - x, dy = Y0 + iy * CELL - y, d = Math.hypot(dx, dy) - hw; if (d > rr - hw) continue; const k = iy * NX + ix;
+        if (mark[k] !== id) { mark[k] = id; cells.push(k); d1[k] = 1e9; }
+        if (d < d1[k]) { d1[k] = d; z1[k] = z + slope * Math.max(-e.step, Math.min(e.step, dx * e.tx[i] + dy * e.ty[i])); }
+      }
+    }
+    // Waar twee wegen samenkomen lopen hun hoogtes vloeiend in elkaar over.
+    for (const k of cells) { const w = Math.exp(-Math.min(40, Math.max(-14, d1[k])) / 1.1); sw[k] += w; sz[k] += w * z1[k]; road[k] = Math.min(road[k], d1[k]); }
+  });
+  for (let iy = 0; iy < NY; iy++) for (let ix = 0; ix < NX; ix++) { const k = iy * NX + ix, base = seaAt(X0 + ix * CELL, Y0 + iy * CELL) ? 1490 : 1500; h[k] = sw[k] > 0 && road[k] < WALL + 7 ? sz[k] / sw[k] : base; }
+  return { h, road };
+}
+export let FIELD: [Field, Field];
+onTrack(() => { WATER_FORD = TRACK.ford; FIELD = TRACK.city ? [city(0), city(1)] : [build(0), build(1)]; });
+
+/** Afstand tot de rand van de dichtstbijzijnde weg, vloeiend, met de richting van de weg af in WN. */
+export const WN = [0, 0];
+export function wallDist(x: number, y: number, t: Timeline) {
+  const f = FIELD[t].road, gx = Math.min(NX - 1.001, Math.max(0, (x - X0) / CELL)), gy = Math.min(NY - 1.001, Math.max(0, (y - Y0) / CELL)), ix = gx | 0, iy = gy | 0, u = gx - ix, v = gy - iy, k = iy * NX + ix, a = f[k], b = f[k + 1], c = f[k + NX], d = f[k + NX + 1];
+  const dx = (b - a) * (1 - v) + (d - c) * v, dy = (c - a) * (1 - u) + (d - b) * u, l = Math.hypot(dx, dy) || 1; WN[0] = dx / l; WN[1] = dy / l; return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
 
 export function height(x: number, y: number, t: Timeline) {
   const f = FIELD[t].h, gx = Math.min(NX - 1.001, Math.max(0, (x - X0) / CELL)), gy = Math.min(NY - 1.001, Math.max(0, (y - Y0) / CELL));

@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import './style.css';
 import { World, toW, type Quality } from './world';
+import { NeonWorld } from './neonworld';
 import { Fleet } from './cars';
 import { Fx } from './fx';
 import { Pace } from './pace';
@@ -13,8 +14,8 @@ import { Sound } from './audio';
 import { $, Hud, fmt } from './hud';
 import { SPECS, Sim, type Car, type ClassId, type SimEvent } from './sim';
 import { Net, cleanCode, cleanName, newCode, type StartMsg } from './net';
-import { height } from './terrain';
-import { main as road, type Timeline } from './track';
+import { WN, height, wallDist } from './terrain';
+import { DEFS, TRACK, WALL, main as road, useTrack, type Timeline, type TrackId } from './track';
 
 const coarse = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900;
 const Q: Quality = coarse ? { mobile: true, shadow: 1024, trees: 0.6, lod: 0.55, particles: 500 } : { mobile: false, shadow: 2048, trees: 1, lod: 1, particles: 1400 };
@@ -23,19 +24,17 @@ document.body.classList.toggle('touch', coarse);
 const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('gl'), antialias: coarse, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
-const world = new World(Q), fleet = new Fleet(), fx = new Fx(Q.particles), sound = new Sound(), ctl = new Controls($('touch')), hud = new Hud();
+let world = new World(Q); const fleet = new Fleet(), fx = new Fx(Q.particles), sound = new Sound(), ctl = new Controls($('touch')), hud = new Hud();
 const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
 const R = coarse ? 42 : 70; Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 420 });
-scene.add(world.group, fleet.group, fx.points, fx.sparks, sun, sun.target); scene.fog = new THREE.FogExp2(0xffffff, 0.001);
+/** Koplampen van de speler, alleen aan in het donker. */
+const head = new THREE.SpotLight(0xe6efff, 260, 95, 0.52, 0.65, 1.6); head.visible = false;
+const roofLight = new THREE.AmbientLight(0xdfe8ee, 0);
+scene.add(roofLight, head, head.target, fleet.group, fx.points, fx.sparks, sun, sun.target); scene.fog = new THREE.FogExp2(0xffffff, 0.001);
 
-/** Present: laag, warm licht door ochtendnevel. Future: koeler en later op de dag. */
-const LOOK = [
-  { sun: new THREE.Vector3(0.61, 0.44, 0.66), col: 0xffd9a8, pow: 4.2, env: 0.62, bg: 0.8, fog: 0xb7b9b4, dens: 0.00052, exp: 0.92 },
-  { sun: new THREE.Vector3(0.74, 0.36, 0.55), col: 0xffb98c, pow: 3.6, env: 0.6, bg: 0.72, fog: 0x8f8da0, dens: 0.0007, exp: 0.95 },
-].map((l) => ({ ...l, sun: l.sun.normalize() }));
 let shown: Timeline = 0;
 function look(t: Timeline) {
-  shown = t; const l = LOOK[t]; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
+  shown = t; const l = world.look[t]; head.visible = l.head > 0; sun.castShadow = !l.noShadow; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
   sun.color.set(l.col); sun.intensity = l.pow; (scene.fog as THREE.FogExp2).color.set(l.fog); (scene.fog as THREE.FogExp2).density = l.dens; renderer.toneMappingExposure = l.exp;
 }
 
@@ -50,9 +49,22 @@ type Mode = 'menu' | 'count' | 'race' | 'done';
 let mode: Mode = 'menu', paused = false, sim: Sim, me: Car, cls: ClassId = 'rally', laps = 3, countT = 0, acc = 0, shake = 0, flash = 0, menuA = 0.6;
 const camP = new THREE.Vector3(), camL = new THREE.Vector3(); let camYaw = 0;
 
+let want: TrackId = 'dual', busy: Promise<void> | null = null, ready = false; try { const t = localStorage.getItem('rl-baan'); if (t && Object.hasOwn(DEFS, t)) want = t as TrackId; } catch { /* opslag geblokkeerd */ }
+/** Andere baan: spelregels, landschap en licht opnieuw opbouwen achter het laadscherm. */
+function loadTrack(id: TrackId): Promise<void> {
+  if (busy) return busy.then(() => loadTrack(id)); if (ready && TRACK.id === id) return Promise.resolve();
+  const L = $('load'), bar = L.querySelector('i') as HTMLElement; L.hidden = false; L.style.opacity = '1'; bar.style.width = '4%'; $('loadt').textContent = `${DEFS[id].name} laden`; ready = false;
+  return (busy = (async () => {
+    await new Promise((r) => setTimeout(r, 60)); if (world.group.parent) world.dispose(); useTrack(id); world = id === 'neon' ? new NeonWorld(Q) : new World(Q);
+    await Promise.all([world.load(renderer, (f) => (bar.style.width = `${4 + f * 86}%`)), fleet.views.length ? null : fleet.load()]); scene.add(world.group);
+    setup(); camera(0); world.sides.forEach((s) => (s.visible = true)); look(1); await renderer.compileAsync(scene, cam); look(0); await renderer.compileAsync(scene, cam); world.update(cam.position, 0, 0);
+    ready = true; last = performance.now(); L.style.opacity = '0'; setTimeout(() => { if (ready) L.hidden = true; }, 450);
+  })().catch((e) => { console.error(e); $('loadt').textContent = 'Laden mislukt. Controleer je verbinding en vernieuw de pagina.'; throw e; }).finally(() => { busy = null; }));
+}
 let net: Net | null = null, name = ''; try { name = localStorage.getItem('rl-naam') ?? ''; } catch { /* opslag geblokkeerd */ }
-function setup(m?: StartMsg) { sim = m && net ? new Sim(m.laps, null, m.seed, net.toSlots(m)) : new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); if (m && net) net.attach(sim, m); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.buildSections(sim.sections); world.restore(); look(0); }
+function setup(m?: StartMsg) { sim = m && net ? new Sim(m.laps, null, m.seed, net.toSlots(m)) : new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); if (m && net) net.attach(sim, m); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.cars = fleet.views.map((v) => v.root); world.buildSections(sim.sections); world.restore(); look(0); }
 function begin(m?: StartMsg) {
+  if (!ready) return;
   setup(m); mode = 'count'; countT = 3.6; paused = false; acc = 0; camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); ui(''); ctl.phone = coarse; ctl.still = true; $('hud').hidden = false; $('touch').hidden = !coarse; document.body.classList.add('racing'); sound.start();
   if (coarse && document.fullscreenEnabled) document.documentElement.requestFullscreen().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
 }
@@ -61,15 +73,18 @@ function toGarage() { net?.detach(); mode = 'menu'; paused = false; $('hud').hid
 
 function ui(html: string) { $('ui').innerHTML = html; }
 function on(id: string, f: () => void) { $(id).onclick = f; }
+const trackButtons = (id: TrackId) => Object.values(DEFS).map((d) => `<button data-t="${d.id}" class="trk ${d.id}" aria-pressed="${d.id === id}"><b>${d.name}</b><small>${d.blurb}</small></button>`).join('');
+function chooseTrack(id: TrackId, then: () => void) { want = id; try { localStorage.setItem('rl-baan', id); } catch { /* niet erg */ } void loadTrack(id).then(then, () => {}); }
 function menu() {
   const s = SPECS[cls], bar = (v: number) => `<i style="--v:${Math.round(v)}%"></i>`;
-  ui(`<div class="panel"><h1>RIFTLINE</h1><p>Dual Peaks. Wat je deze ronde breekt, verandert de volgende.</p>
+  ui(`<div class="panel"><h1>RIFTLINE</h1><div class="row tracks">${trackButtons(TRACK.id)}</div><p>Wat je deze ronde breekt, verandert de volgende.</p>
   <div class="row">${(['buggy', 'rally', 'truck'] as ClassId[]).map((c) => `<button data-c="${c}" aria-pressed="${c === cls}">${SPECS[c].name[0] + SPECS[c].name.slice(1).toLowerCase()}</button>`).join('')}</div>
   <p>${s.label}. ${s.blurb}</p><div class="bars">Topsnelheid${bar((s.top - 36) * 9)}Grip${bar((s.grip - 0.8) * 560)}Terrein${bar((s.roughMax - 30) * 5.8)}Breekkracht${bar(s.anchorHit * 1.4)}</div>
   <div class="row">${[1, 2, 3].map((n) => `<button data-l="${n}" aria-pressed="${n === laps}">${n} ${n > 1 ? 'rondes' : 'ronde'}</button>`).join('')}</div>
   <button class="go" id="go">Start race</button>
   <div class="row"><button id="mk">Maak een kamer</button><button id="jn">Meedoen met code</button></div>
   <p>${coarse ? 'Gas gaat vanzelf. Stuur links, rem en boost rechts. Boost maakt je motor heet: laat los voor de balk vol is.' : 'Pijltjes of WASD/ZQSD rijden, Shift boost, spatie handrem, R herstel, Esc pauze. Een controller werkt ook.'}</p></div>`);
+  document.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => (b.onclick = () => chooseTrack(b.dataset.t as TrackId, menu)));
   document.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => (b.onclick = () => { cls = b.dataset.c as ClassId; setup(); menu(); }));
   document.querySelectorAll<HTMLElement>('[data-l]').forEach((b) => (b.onclick = () => { laps = +b.dataset.l!; menu(); })); on('go', () => begin()); on('mk', () => ask(true)); on('jn', () => ask(false));
 }
@@ -95,7 +110,7 @@ function ask(make: boolean, code = '', err = '') {
 }
 function open(code: string, make: boolean) {
   net?.close(); const n = (net = new Net(code, make, { name, cls }));
-  n.onLobby = () => { if (n === net && mode === 'menu') lobby(); }; n.onStart = (m) => { if (n === net) begin(m); };
+  n.onLobby = () => { if (n === net && mode === 'menu') lobby(); }; n.track = TRACK.id; n.onStart = (m) => { if (n === net) void loadTrack(m.track).then(() => { if (n === net) begin(m); }, () => {}); };
   n.onSection = (ev) => { if (n === net) events([{ type: 'section', ev }]); };
   n.onLeave = (who) => { if (n === net && mode !== 'menu' && who) hud.msg(`${who} is weg. Een bot rijdt verder.`); };
   n.onError = (e) => { if (n !== net || mode !== 'menu') return; const t = { full: 'Deze kamer is vol.', missing: 'Geen kamer gevonden met deze code. Controleer de code en vraag of de kamer nog open is.', relay: 'De verbindingsdienst reageert niet. Probeer het opnieuw.', connect: 'Rechtstreeks verbinden lukt niet op dit netwerk. Probeer allebei wifi, of een ander netwerk.' }[e]; if (e === 'relay' && (make || n.hostId)) return; net = null; n.close(); ask(make, code, t); };
@@ -106,10 +121,13 @@ function lobby() {
   ui(`<div class="panel"><p>Code van de kamer</p><div class="code">${n.code}</div><button id="sh">Uitnodiging delen</button>
   ${seen ? `<table>${n.list.map((m) => `<tr class="${m.id === n.id ? 'me' : ''}"><td>${m.name}${m.id === n.hostId ? ' (host)' : ''}</td><td>${SPECS[m.cls].name[0] + SPECS[m.cls].name.slice(1).toLowerCase()}</td></tr>`).join('')}</table>` : '<p aria-live="polite">Verbinden. Dit duurt meestal enkele seconden.</p>'}
   <div class="row">${(['buggy', 'rally', 'truck'] as ClassId[]).map((c) => `<button data-c="${c}" aria-pressed="${c === cls}">${SPECS[c].name[0] + SPECS[c].name.slice(1).toLowerCase()}</button>`).join('')}</div>
-  ${n.isHost ? `<div class="row">${[1, 2, 3].map((k) => `<button data-l="${k}" aria-pressed="${k === n.laps}">${k} ${k > 1 ? 'rondes' : 'ronde'}</button>`).join('')}</div><button class="go" id="go">Start race</button>` : seen ? `<p>${n.racing ? 'Er wordt nu gereden. Je doet mee met de volgende race.' : `De host start de race. ${n.laps} ${n.laps > 1 ? 'rondes' : 'ronde'}.`}</p>` : ''}
+  ${n.isHost ? `<div class="row tracks">${trackButtons(n.track)}</div><div class="row">${[1, 2, 3].map((k) => `<button data-l="${k}" aria-pressed="${k === n.laps}">${k} ${k > 1 ? 'rondes' : 'ronde'}</button>`).join('')}</div><button class="go" id="go">Start race</button>` : seen ? `<p>${n.racing ? 'Er wordt nu gereden. Je doet mee met de volgende race.' : `De host start de race op ${DEFS[n.track].name}. ${n.laps} ${n.laps > 1 ? 'rondes' : 'ronde'}.`}</p>` : ''}
   <button id="bk">Kamer verlaten</button></div>`);
   document.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => (b.onclick = () => { cls = b.dataset.c as ClassId; setup(); n.setMe(cls); }));
   document.querySelectorAll<HTMLElement>('[data-l]').forEach((b) => (b.onclick = () => n.setLaps(+b.dataset.l!)));
+  document.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => (b.onclick = () => { n.setTrack(b.dataset.t as TrackId); chooseTrack(n.track, lobby); }));
+  // Wie meedoet laadt de gekozen baan alvast.
+  if (!n.isHost && seen && !n.racing && !busy && TRACK.id !== n.track) void loadTrack(n.track).then(lobby, () => {});
   if (n.isHost) on('go', () => n.launch()); on('bk', toMenu);
   on('sh', () => { const t = `Rijd mee in Riftline. Code ${n.code}`; if (navigator.share) navigator.share({ text: t, url: link }).catch(() => {}); else navigator.clipboard?.writeText(link).then(() => ($('sh').textContent = 'Link gekopieerd')).catch(() => ($('sh').textContent = link)); });
 }
@@ -160,6 +178,7 @@ function camera(dt: number) {
   const sy = Math.sin(camYaw), cy = Math.cos(camYaw), d = (big > 1 ? 8.1 : me.spec.id === 'buggy' ? 5.6 : 6.1) * (1 + 0.1 * (sp / 45) + boostK * 0.08) * (cam.aspect < 0.9 ? 1.35 : 1), k = snap ? 1 : 1 - Math.exp(-dt * 16), ky = snap ? 1 : 1 - Math.exp(-dt * 8);
   tmp.set(p.x - sy * d, p.y + 1.75 * big + me.body.ride, p.z - cy * d); tmp2.set(p.x + sy * 5, p.y + 1.05 * big + me.body.ride * 0.6, p.z + cy * 5);
   camP.x += (tmp.x - camP.x) * k; camP.z += (tmp.z - camP.z) * k; camP.y += (tmp.y - camP.y) * ky; camL.x += (tmp2.x - camL.x) * k; camL.z += (tmp2.z - camL.z) * k; camL.y += (tmp2.y - camL.y) * ky;
+  if (TRACK.city) { const o = wallDist(camP.x + 900, 650 - camP.z, me.timeline) - WALL + 0.5; if (o > 0 && o < 12) { camP.x -= WN[0] * o; camP.z += WN[1] * o; } }
   const g = height(camP.x + 900, 650 - camP.z, me.timeline) - 1490 + 0.9; if (camP.y < g) camP.y = g; cam.position.copy(camP); cam.lookAt(camL);
   shake *= Math.exp(-dt * 4.5); const sh = shake * 0.16; cam.position.x += (Math.random() - 0.5) * sh; cam.position.y += (Math.random() - 0.5) * sh; cam.rotation.z += (Math.random() - 0.5) * sh * 0.1;
   cam.fov = (innerHeight > innerWidth ? 76 : 60) + THREE.MathUtils.smoothstep(sp, 8, 50) * 16 + boostK * 9; cam.updateProjectionMatrix();
@@ -169,8 +188,9 @@ let last = 0, boostK = 0;
 const DT = 1 / 60;
 function frame(now: number) {
   requestAnimationFrame(frame); const raw = now - last; last = now; const dt = Math.min(0.1, raw / 1000);
-  if (paused && !net) return; if (!document.hidden && mode === 'race' && pace.step(raw, now)) size(); tick(dt); if (composer) composer.render(); else renderer.render(scene, cam);
+  if (!ready || (paused && !net)) return; if (!document.hidden && mode === 'race' && pace.step(raw, now)) size(); tick(dt); draw();
 }
+function draw() { cam.updateMatrixWorld(); world.reflect(renderer, scene, cam, me); if (composer) composer.render(); else renderer.render(scene, cam); }
 function tick(dt: number) {
   const inp = ctl.read(dt);
   if (mode !== 'menu') {
@@ -180,26 +200,25 @@ function tick(dt: number) {
   }
   world.syncSections(sim.sections, dt); world.knock(sim.cars, shown, dt, (l) => { fx.burst(l.x, l.y, l.z + 0.5, l.tree ? 7 : 3, 1, shown); if (Math.hypot(l.x - me.x, l.y - me.y) < 5) { sound.crash(l.tree ? 7 : 4); shake = Math.max(shake, l.tree ? 0.35 : 0.15); } }); fleet.update(sim.cars, acc / DT, dt, shown, me, world); if (mode === 'menu') fleet.views.forEach((v, i) => (v.root.visible = sim.cars[i] === me)); camera(dt); fx.update(sim.cars, shown, dt, cam.position); world.update(cam.position, shown, dt);
   // Schaduwbeeld volgt de speler in vaste stappen, anders trillen de randen.
-  const l = LOOK[shown], st = (R * 2) / Q.shadow * 8; toW(me.x + Math.cos(me.yaw) * R * 0.55, me.y + Math.sin(me.yaw) * R * 0.55, me.z, tmp2); tmp2.set(Math.round(tmp2.x / st) * st, Math.round(tmp2.y / st) * st, Math.round(tmp2.z / st) * st); sun.target.position.copy(tmp2); sun.position.copy(tmp2).addScaledVector(l.sun, 210);
+  const l = world.look[shown], st = (R * 2) / Q.shadow * 8; toW(me.x + Math.cos(me.yaw) * R * 0.55, me.y + Math.sin(me.yaw) * R * 0.55, me.z, tmp2); tmp2.set(Math.round(tmp2.x / st) * st, Math.round(tmp2.y / st) * st, Math.round(tmp2.z / st) * st); sun.target.position.copy(tmp2); sun.position.copy(tmp2).addScaledVector(l.sun, 210);
+  if (head.visible) { const f = me.body.f, r = fleet.views[sim.cars.indexOf(me)].root.position; head.position.set(r.x + f[0] * 1.6, r.y + 0.95, r.z + f[2] * 1.6); head.target.position.set(r.x + f[0] * 22, r.y + f[1] * 22 - 0.4, r.z + f[2] * 22); }
+  scene.environmentIntensity = l.env * (1 - world.indoor * 0.45); roofLight.intensity = world.indoor * 0.75; if (sun.intensity !== l.pow * (1 - world.indoor)) sun.intensity = l.pow * (1 - world.indoor);
   if (flash > 0) { flash = Math.max(0, flash - dt * 1.7); $('flash').style.opacity = String(flash * flash); }
   sound.boost(me, !paused && mode === 'race', dt); if (mode === 'race' || mode === 'count') hud.update(sim, me, dt); sound.engine(me, !paused && (mode === 'race' || mode === 'count'));
 }
 
 let auto = false; const HOLD = import.meta.env.DEV && new URLSearchParams(location.search).has('hold');
 async function boot() {
-  size(); const bar = $('load').querySelector('i') as HTMLElement;
-  try { await Promise.all([world.load(renderer, (f) => (bar.style.width = `${f * 90}%`)), fleet.load()]); }
-  catch (e) { console.error(e); $('loadt').textContent = 'Laden mislukt. Controleer je verbinding en vernieuw de pagina.'; return; }
-  setup(); menu(); const inv = cleanCode(new URLSearchParams(location.search).get('kamer') ?? ''); if (inv) { history.replaceState(null, '', location.pathname); ask(false, inv); } camera(0); world.sides.forEach((s) => (s.visible = true)); look(0); await renderer.compileAsync(scene, cam); world.update(cam.position, 0, 0);
-  bar.style.width = '100%'; $('load').style.opacity = '0'; setTimeout(() => $('load').remove(), 500);
+  size(); try { await loadTrack(want); } catch { return; }
+  menu(); const inv = cleanCode(new URLSearchParams(location.search).get('kamer') ?? ''); if (inv) { history.replaceState(null, '', location.pathname); ask(false, inv); }
   if (import.meta.env.DEV) debug(); last = performance.now(); if (!HOLD) requestAnimationFrame(frame);
 }
 /** Alleen in ontwikkeling: speler op een station zetten en stap voor stap tekenen. */
 function debug() {
   Object.assign(window, { rift: {
-    begin, get sim() { return sim; }, get me() { return me; }, get net() { return net; }, get mode() { return mode; }, tick, set auto(v: boolean) { auto = v; me.bot = v; }, info: () => renderer.info.render,
+    begin, loadTrack, cam, renderer, scene, get world() { return world; }, get sim() { return sim; }, get me() { return me; }, get net() { return net; }, get mode() { return mode; }, tick, set auto(v: boolean) { auto = v; me.bot = v; }, info: () => renderer.info.render,
     at(st: number, t: Timeline, v = 25) { const i = Math.round((st / road.to) * (road.n - 1)); mode = 'race'; sim.started = true; me.timeline = t; me.x = road.x[i]; me.y = road.y[i]; me.yaw = Math.atan2(road.ty[i], road.tx[i]); me.body.place(me.x, me.y, height(me.x, me.y, t), me.yaw, v); me.progress += st - me.station; me.station = me.prevStation = st; look(t); camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); me.lastPortal = sim.time; },
-    run(sec: number) { for (let k = 0; k < sec * 30; k++) tick(1 / 30); if (composer) composer.render(); else renderer.render(scene, cam); },
+    run(sec: number) { for (let k = 0; k < sec * 30; k++) tick(1 / 30); draw(); },
   } });
 }
 void boot();

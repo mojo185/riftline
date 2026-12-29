@@ -1,5 +1,5 @@
-import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, edgeById, main, nearest, stationAt, stationDelta, wAt, zAt, type Edge, type Timeline } from './track';
-import { height } from './terrain';
+import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, TRACK, WALL, edgeById, main, nearest, onTrack, roughAt, stationAt, stationDelta, wAt, zAt, type Edge, type Timeline } from './track';
+import { WN, height, wallDist } from './terrain';
 import { Body, collideBodies, steerLimit, type Chassis } from './body';
 import { solidsNear } from './scatter';
 import { anchorDamage, createSections, isOpen, stepSections, type Racer, type Section, type SectionEvent } from './sections';
@@ -35,10 +35,11 @@ export interface Car extends Racer {
   grounded: boolean; air: number; landing: number; slip: number; timeline: Timeline;
   progress: number; edge: Edge; side: number; dist: number;
   input: Input; steerPos: number; ghost: number; stuck: number; finished: number; hits: Record<string, number>;
-  /** Bots: tot welke hitte ze durven boosten, en hoelang nog. */ nerve: number; boostT: number;
+  /** Bots: tot welke hitte ze durven boosten, en hoelang nog. */ nerve: number; boostT: number; /** Bots: ronde waarin deze een steun wil rammen. */ ram: number;
   damage: number; lastPortal: number; wrongWay: number;
   route: Edge | null; decided: number; lane: number; laneNow: number; skill: number; bestLap: number; lapStart: number;
 }
+const exitCache = new Map<string, number>(), blockCache = new Map<string, number[][]>(), postCache = new Map<string, number[][]>();
 export type SimEvent =
   | { type: 'portal'; car: Car } | { type: 'crash'; car: Car; power: number; hit?: Hit } | { type: 'wreck'; car: Car } | { type: 'recover'; car: Car }
   | { type: 'land'; car: Car; power: number } | { type: 'anchorHit'; car: Car; section: Section; dmg: number } | { type: 'lap'; car: Car; time: number }
@@ -79,7 +80,7 @@ export class Sim {
       id, name, spec, player, bot: !player, remote: false, net: null, color: COLORS[id], x, y, z: height(x, y, 0), vx: 0, vy: 0, vz: 0,
       yaw: Math.atan2(main.ty[i], main.tx[i]), pitch: 0, roll: 0, yawRate: 0, grounded: true, air: 0, landing: 0, slip: 0, timeline: 0,
       progress, station: st, prevStation: st, lap: Math.floor(progress / LAP) + 1, edge: main, side: lat, dist: Math.abs(lat),
-      input: { throttle: 0, brake: 0, steer: 0, hand: false, boost: false }, nerve: 0.72 + this.rnd() * 0.2, boostT: 0, steerPos: 0, ghost: 0, stuck: 0, finished: 0, hits: {}, damage: 0, lastPortal: -9, wrongWay: 0,
+      input: { throttle: 0, brake: 0, steer: 0, hand: false, boost: false }, nerve: 0.72 + this.rnd() * 0.2, boostT: 0, ram: 0, steerPos: 0, ghost: 0, stuck: 0, finished: 0, hits: {}, damage: 0, lastPortal: -9, wrongWay: 0,
       route: null, decided: -1, lane: (this.rnd() - 0.5) * 1.1, laneNow: clamp(lat / 9, -1, 1), skill: 0.93 + this.rnd() * 0.07, bestLap: 0, lapStart: 0,
     };
   }
@@ -125,7 +126,7 @@ export class Sim {
     const b = c.body, s = c.spec, t = c.timeline; b.ghost = c.ghost; if (c.ghost > 0) c.ghost -= dt;
     // Rem vasthouden tot het startsein.
     if (!this.started) { b.v[0] *= 0.9; b.v[2] *= 0.9; }
-    const rough = c.edge.rough[t], soft = Math.min(s.top, s.roughMax / Math.max(0.6, rough) + 6);
+    const rough = roughAt(c.edge, c.station, t), soft = Math.min(s.top, s.roughMax / Math.max(0.6, rough) + 6);
     b.step(dt / 2, c.input, t, rough, soft); b.step(dt / 2, c.input, t, rough, soft); this.sync(c);
   }
   /** Lichaam naar de baancoördinaten waar bots, telling en netwerk mee werken. */
@@ -163,7 +164,7 @@ export class Sim {
       if (a < p.at && c.station >= p.at) { c.timeline = c.timeline ? 0 : 1; c.lastPortal = this.time; this.events.push({ type: 'portal', car: c }); }
     }
     // Borstwering op de dam (13.4)
-    if (h.edge.kind === 'main' && c.station > 3556 && c.station < 3828) {
+    if (h.edge.kind === 'main' && TRACK.parapet.some(([a, b]) => c.station > a && c.station < b)) {
       const lim = wAt(main, h.i, c.timeline) / 2 - c.spec.halfW, over = Math.abs(h.side) - lim;
       if (over > 0 && over < 5) this.wall(c, Math.sign(h.side), h.i, over);
     }
@@ -173,7 +174,7 @@ export class Sim {
     const fw = c.vx * h.edge.tx[h.i] + c.vy * h.edge.ty[h.i];
     c.wrongWay = fw < -4 ? c.wrongWay + dt : 0;
     if (this.started && !c.finished && sp < 2.2) c.stuck += c.body.wrecked ? 0 : dt; else c.stuck = Math.max(0, c.stuck - dt * 2);
-    if (fell || c.body.wrecked > 2.4 || c.body.upside > 1.5 || h.dist > 46 || (c.bot && c.stuck > 2.4)) this.recover(c);
+    if (fell || c.body.wrecked > 2.4 || c.body.upside > 1.5 || h.dist > 46 || (TRACK.city && wallDist(c.x, c.y, c.timeline) > WALL + 2.5) || (c.bot && c.stuck > 2.4)) this.recover(c);
   }
 
   recover(c: Car) {
@@ -209,8 +210,17 @@ export class Sim {
         });
         for (const e of [s.X, s.Y]) if (!isOpen(e, this.sections)) for (const b of blockers(e)) this.solid(c, b[0], b[1], b[2], 19);
       }
-      if (c.dist > 4) solidsNear(c.x, c.y, (p) => { if (c.z < p.z + 3) this.solid(c, p.x, p.y, p.r, p.r < 0.7 ? 19 : 17); });
+      if (TRACK.city) this.walls(c);
+      if (c.dist > 4 || TRACK.city) solidsNear(c.x, c.y, (p) => { if (p.t !== undefined && p.t !== c.timeline) return; if (TRACK.city || c.z < p.z + 3) this.solid(c, p.x, p.y, p.r, p.r < 0.7 ? 19 : 17); });
       for (const p of PORTALS) for (const q of portalPosts(p.id)) this.solid(c, q[0], q[1], 0.45, 19);
+    }
+  }
+  /** Stadswanden: alles verder dan WALL naast de weg is gevel, betonrand of container. */
+  private walls(c: Car) {
+    const b = c.body, bx = b.s.box; if (wallDist(c.x, c.y, c.timeline) < WALL - bx[2] - 0.5) return;
+    for (const o of [-1, 0, 1]) {
+      const l = o * bx[2] * 0.72, r = bx[0] * 0.95, cx = b.p[0] + b.f[0] * l, cy = b.p[1] + b.f[1] * l, cz = b.p[2] + b.f[2] * l, pen = wallDist(cx, -cz, c.timeline) + r - WALL; if (pen <= 0) continue;
+      const nx = -WN[0], nz = WN[1]; b.contact(cx - nx * r - b.p[0], cy - b.p[1], cz - nz * r - b.p[2], nx, 0, nz, pen * 2.2, 0.15, 0.12, 21);
     }
   }
   private solid(c: Car, x: number, y: number, r: number, limit: number, hit?: (v: number) => void) {
@@ -250,20 +260,14 @@ export class Sim {
     const cands = EDGES.filter((e) => e.kind !== 'main' && e.from - c.station > 12 && e.from - c.station < 70);
     if (!cands.length) return;
     const key = cands[0].from + c.lap * 10000; if (c.decided === key) return; c.decided = key;
-    if (cands[0].kind === 'portal') { if (this.rnd() < 0.33) c.route = cands[0]; return; }
-    const w: Record<string, Record<ClassId, number>> = {
-      K2: { buggy: 0.45, rally: 0.4, truck: 0.35 }, J8: { buggy: 0.7, rally: 0.55, truck: 0.45 },
-      X4: { buggy: 0.35, rally: 0.5, truck: 0.12 }, Y4: { buggy: 0.35, rally: 0.1, truck: 0.7 },
-      X6: { buggy: 0.5, rally: 0.2, truck: 0.7 }, Y6: { buggy: 0.6, rally: 0.7, truck: 0.35 },
-      X10: { buggy: 0.35, rally: 0.6, truck: 0.05 }, Y10: { buggy: 0.45, rally: 0.3, truck: 0.7 },
-    };
-    const open = cands.filter((e) => isOpen(e, this.sections));
-    const pick = open[0]; if (pick && this.rnd() < w[pick.id][c.spec.id]) c.route = pick;
+    if (cands[0].kind === 'portal') { if (this.rnd() < TRACK.portalBots) c.route = cands[0]; return; }
+    const open = cands.filter((e) => isOpen(e, this.sections, c.timeline));
+    const pick = open[0], cl = c.spec.id === 'buggy' ? 0 : c.spec.id === 'rally' ? 1 : 2; if (pick && this.rnd() < TRACK.side[pick.id].bots[cl]) c.route = pick;
   }
 
   private drive(c: Car, dt: number) {
     if (!this.started) return;
-    if (c.route && !isOpen(c.route, this.sections) && c.edge !== c.route) c.route = null;
+    if (c.route && !isOpen(c.route, this.sections, c.timeline) && c.edge !== c.route) c.route = null;
     this.choose(c);
     const v = Math.hypot(c.vx, c.vy), t = c.timeline;
     // Zijwaarts ontwijken van trager verkeer
@@ -277,8 +281,14 @@ export class Sim {
     if (c.route) { const q = c.route.from - c.station; if (q > 0 && q < 75) lane = exitSide(c.route) * 0.95; else if (q <= 0 && q > -45) lane = 0; }
     c.laneNow += clamp(clamp(lane, -1, 1) - c.laneNow, -dt * 0.9, dt * 0.9);
     const a = this.ahead(c, 5 + v * 0.36), e = a.e;
-    const hw = wAt(e, a.i, t) / 2 - c.spec.halfW - 0.9, o = c.laneNow * Math.max(0, hw) * 0.8;
-    const tx = e.x[a.i] - e.ty[a.i] * o, ty = e.y[a.i] + e.tx[a.i] * o;
+    const hw = wAt(e, a.i, t) / 2 - c.spec.halfW - 0.9, free = c.laneNow * Math.max(0, hw) * 0.8;
+    // Pilaren of containers in het midden: kies links of rechts.
+    const mid = e === main && !c.route && TRACK.median.some(([p, q, k]) => c.station > p - 60 && c.station < q + 12 && (k === 2 || k === t)), o = mid ? (c.lane < 0 ? -1 : 1) * Math.max(Math.min(4.6 + c.spec.halfW * 0.6, hw), Math.abs(free)) : free;
+    let tx = e.x[a.i] - e.ty[a.i] * o, ty = e.y[a.i] + e.tx[a.i] * o;
+    // Soms ramt een bot bewust een steun, vooral de truck. Dat verandert de route van de volgende ronde.
+    const s = c.lap < this.laps && c.edge === main ? this.sections.find((q) => q.integrity > 0 && Math.abs(q.ax - c.x) < 75 && Math.abs(q.ay - c.y) < 75 && (q.ax - c.x) * Math.cos(c.yaw) + (q.ay - c.y) * Math.sin(c.yaw) > 4) : undefined;
+    if (s && Math.abs(c.ram) !== c.lap) c.ram = this.rnd() < (c.spec.id === 'truck' ? 0.4 : 0.12) * (this.sections.length > 1 ? 1 : 2.1) ? c.lap : -c.lap;
+    if (s && c.ram === c.lap && !c.hits[`${s.id}:${c.lap}`]) { tx = s.ax; ty = s.ay; }
     let da = Math.atan2(ty - c.y, tx - c.x) - c.yaw; da = Math.atan2(Math.sin(da), Math.cos(da));
     const ch = c.spec.chassis, lx = Math.sin(da), D = Math.hypot(tx - c.x, ty - c.y) || 1, des = Math.atan2(2 * lx * (ch.hf + ch.hr), D) * 1.35; // lijn naar het mikpunt
     c.input.steer = Math.cos(da) < 0 ? (lx > 0 ? -1 : 1) : clamp(-des / steerLimit(ch, c.body.speed), -1, 1);
@@ -305,8 +315,8 @@ export class Sim {
   }
 }
 
+onTrack(() => { exitCache.clear(); blockCache.clear(); postCache.clear(); });
 /** Kant waar een zijroute de hoofdweg verlaat: 1 = links, -1 = rechts. */
-const exitCache = new Map<string, number>();
 export function exitSide(e: Edge) {
   let v = exitCache.get(e.id); if (v) return v; v = 1;
   for (let i = 0; i < e.n / 2; i++) { const m = Math.round((stationAt(e, i) / LAP) * (main.n - 1)), d = main.tx[m] * (e.y[i] - main.y[m]) - main.ty[m] * (e.x[i] - main.x[m]); if (Math.abs(d) > 4) { v = Math.sign(d); break; } }
@@ -314,7 +324,6 @@ export function exitSide(e: Edge) {
 }
 
 /** Puin dat een gesloten zijroute verspert, vlak na de afslag en vlak voor het einde. */
-const blockCache = new Map<string, number[][]>();
 export function blockers(e: Edge): number[][] {
   let b = blockCache.get(e.id); if (b) return b;
   b = [];
@@ -334,7 +343,6 @@ export function blockers(e: Edge): number[][] {
   }
   blockCache.set(e.id, b); return b;
 }
-const postCache = new Map<string, number[][]>();
 export function portalPosts(id: string): number[][] {
   let p = postCache.get(id); if (p) return p;
   const e = edgeById.get(id)!, i = portalIndex(id); p = [-3.6, 3.6].map((o) => [e.x[i] - e.ty[i] * o, e.y[i] + e.tx[i] * o]);

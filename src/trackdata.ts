@@ -1,6 +1,8 @@
+import type { SideDef, TrackDef } from './track';
+
 // Dual Peaks v0.2, hoofdstuk 2.3 en 2.4. X oost, Y noord, Z hoogte (meter).
 // [knoop, station, x, y, zPresent, breedtePresent, zFuture, breedteFuture]
-export const MAIN: [string, number, number, number, number, number, number, number][] = [
+const MAIN: TrackDef['main'] = [
   ["N0", 0.0, 380.0, 1060.0, 1640.0, 24.0, 1640.0, 24.0],
   ["a1", 103.0, 290.0, 1010.0, 1633.0, 22.0, 1633.0, 22.0],
   ["a2", 215.0, 225.0, 920.0, 1618.0, 18.0, 1618.0, 18.0],
@@ -53,7 +55,7 @@ export const MAIN: [string, number, number, number, number, number, number, numb
 ];
 
 // Punten per zijroute: [x, y, zPresent, zFuture, breedte]
-export const SIDE: Record<string, { from: number; to: number; pts: number[][] }> = {
+const SIDE: Record<string, { from: number; to: number; pts: number[][] }> = {
   K2: {"from": 1, "to": 2, "pts": [[222.0, 335.0, 1545.0, 1545.0, 6.5], [258.0, 270.0, 1546.0, 1546.0, 6.5], [325.0, 205.0, 1544.0, 1544.0, 6.5]]},
   X4: {"from": 3, "to": 4, "pts": [[905.0, 215.0, 1511.0, 1512.0, 5.0], [1030.0, 212.0, 1509.0, 1510.0, 5.0]]},
   Y4: {"from": 3, "to": 4, "pts": [[905.0, 240.0, 1503.0, 1503.0, 8.0], [970.0, 250.0, 1497.5, 1497.5, 8.0], [1035.0, 235.0, 1502.0, 1502.0, 8.0]]},
@@ -64,4 +66,20 @@ export const SIDE: Record<string, { from: number; to: number; pts: number[][] }>
   Y10: {"from": 9, "to": 10, "pts": [[1015.0, 1050.0, 1571.0, 1571.0, 10.0], [930.0, 1048.0, 1571.0, 1571.0, 10.0], [845.0, 1050.0, 1573.0, 1573.0, 10.0]]},
 };
 
-export const LAP = 4346;
+const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linear' | 'bots'>> = {
+  K2: { rough: [1.2, 1.2], bots: [0.45, 0.4, 0.35] }, J8: { rough: [1.0, 1.0], linear: true, bots: [0.7, 0.55, 0.45] },
+  X4: { rough: [0.8, 0.8], section: 'S4', config: 'A', bots: [0.35, 0.5, 0.12] }, Y4: { rough: [1.6, 1.5], section: 'S4', config: 'B', bots: [0.35, 0.1, 0.7] },
+  X6: { rough: [1.5, 1.5], section: 'S6', config: 'A', bots: [0.5, 0.2, 0.7] }, Y6: { rough: [0.8, 0.8], section: 'S6', config: 'B', bots: [0.6, 0.7, 0.35] },
+  X10: { rough: [1.2, 1.2], section: 'S10', config: 'A', bots: [0.35, 0.6, 0.05] }, Y10: { rough: [1.35, 1.4], section: 'S10', config: 'B', bots: [0.45, 0.3, 0.7] },
+};
+export const DUAL: TrackDef = {
+  id: 'dual', name: 'Dual Peaks', blurb: 'Bergpas, dam en mijn. Hoog, open en ruw.', lap: 4346, main: MAIN,
+  side: Object.fromEntries(Object.entries(SIDE).map(([k, s]) => [k, { ...s, ...META[k] }])),
+  portals: [{ id: 'PT1', from: 485, to: 625, at: 555, off: 15 }, { id: 'PT2', from: 1219, to: 1347, at: 1283, off: 12 }, { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 }],
+  sections: [
+    { id: 'S4', anchor: 'A4', label: ['Schraagbrug', 'Magneetpyloon'], AL: 1580, LV: 1606, DL: 1829, MG: 2095, x: 817.9, y: 241.9, X: 'X4', Y: 'Y4' },
+    { id: 'S6', anchor: 'A6', label: ['Mijnsteun M-05', 'Stabilisator M-05'], AL: 1760, LV: 1829, DL: 2166, MG: 2629, x: 1126.2, y: 223.9, X: 'X6', Y: 'Y6' },
+    { id: 'S10', anchor: 'A10', label: ['Hijstoren', 'Debietregelaar'], AL: 3195, LV: 3243, DL: 3511, MG: 3852, x: 1122.8, y: 1014.8, X: 'X10', Y: 'Y10' },
+  ],
+  jumps: [], rough: () => 0.6, city: false, parapet: [[3556, 3828]], breach: [[1640, 1820], [2870, 2990], [4150, 4300]], ford: 1494.4, median: [], portalBots: 0.33,
+};

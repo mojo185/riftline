@@ -1,9 +1,28 @@
-import { LAP, MAIN, SIDE } from './trackdata';
+import { cr, pchip, type P } from './spline';
+import { DUAL } from './trackdata';
+import { NEON } from './neondata';
 
-export { LAP };
+export type TrackId = 'dual' | 'neon';
+/** Steile rand op een route: de weg loopt op en valt dan weg. gap = kloof erachter. */
+export interface Jump { edge: string; at: number; run: number; h: number; only?: Timeline }
+export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number] }
+export interface PortalDef { id: string; from: number; to: number; at: number; off: number }
+export interface SectionDef { id: SectionId; anchor: string; label: [string, string]; AL: number; LV: number; DL: number; MG: number; x: number; y: number; X: string; Y: string }
+/** Alles wat een baan bijzonder maakt. De spelregels en de rijtechniek zijn voor alle banen gelijk. */
+export interface TrackDef {
+  id: TrackId; name: string; blurb: string; lap: number;
+  main: [string, number, number, number, number, number, number, number][];
+  side: Record<string, SideDef>; portals: PortalDef[]; sections: SectionDef[]; jumps: Jump[];
+  rough: (st: number, t: Timeline) => number;
+  /** Stad: verticale wanden op WALL meter naast elke weg, in plaats van open terrein. */ city: boolean;
+  parapet: [number, number][]; breach: [number, number][]; ford: number;
+  /** Stukken waar pilaren of containers midden op de weg staan. */ median: [number, number, Timeline | 2][];
+  portalBots: number;
+}
+export const WALL = 1.1;
 /** Tijdlijn: 0 = Present, 1 = Future. */
 export type Timeline = 0 | 1;
-export type SectionId = 'S4' | 'S6' | 'S10';
+export type SectionId = string;
 
 export interface Edge {
   id: string;
@@ -25,46 +44,13 @@ export interface Edge {
   tx: Float32Array; // richting
   ty: Float32Array;
   curv: Float32Array; // kromming 1/m, links positief
-}
-
-interface P { x: number; y: number }
-
-/** Centripetale Catmull-Rom door p1..p2. */
-function cr(p0: P, p1: P, p2: P, p3: P, u: number): P {
-  const d = (a: P, b: P) => Math.max(1e-4, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
-  const t1 = d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
-  const t = t1 + (t2 - t1) * u;
-  const L = (a: P, b: P, ta: number, tb: number): P => {
-    const k = (t - ta) / (tb - ta);
-    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
-  };
-  const a1 = L(p0, p1, 0, t1), a2 = L(p1, p2, t1, t2), a3 = L(p2, p3, t2, t3);
-  return L(L(a1, a2, 0, t2), L(a2, a3, t1, t3), t1, t2);
-}
-
-/** Monotone interpolatie (PCHIP), zodat er tussen de punten geen kuilen ontstaan. */
-export function pchip(xs: number[], ys: number[]): (x: number) => number {
-  const n = xs.length;
-  const h: number[] = [], d: number[] = [], m = new Array<number>(n).fill(0);
-  for (let i = 0; i < n - 1; i++) { h[i] = xs[i + 1] - xs[i]; d[i] = (ys[i + 1] - ys[i]) / h[i]; }
-  m[0] = d[0]; m[n - 1] = d[n - 2];
-  for (let i = 1; i < n - 1; i++) {
-    if (d[i - 1] * d[i] > 0) {
-      const a = 2 * h[i] + h[i - 1], b = h[i] + 2 * h[i - 1];
-      m[i] = (a + b) / (a / d[i - 1] + b / d[i]);
-    }
-  }
-  return (x) => {
-    let i = 0;
-    while (i < n - 2 && x > xs[i + 1]) i++;
-    const t = Math.min(1, Math.max(0, (x - xs[i]) / h[i])), t2 = t * t, t3 = t2 * t;
-    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i] + (3 * t2 - 2 * t3) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1];
-  };
+  only?: Timeline;
+  lips?: number[]; // randen van sprongen
 }
 
 interface Ctl extends P { zP: number; zF: number; wP: number; wF: number }
 
-function sample(id: string, kind: Edge['kind'], pre: P, ctl: Ctl[], post: P, from: number, to: number, rough: [number, number], linearZ = false): Edge {
+function sample(id: string, kind: Edge['kind'], pre: P, ctl: Ctl[], post: P, from: number, to: number, rough: [number, number], linearZ = false as boolean | undefined): Edge {
   // Dichte polyline, daarna gelijkmatig herbemonsterd.
   const raw: P[] = [], knots: number[] = [0];
   let acc = 0;
@@ -117,73 +103,67 @@ function finish(e: Edge) {
   }
 }
 
-const nodeStation: number[] = [];
-const nodeIdx: number[] = [];
-MAIN.forEach((r, i) => { if (r[0].startsWith('N')) { nodeStation.push(r[1]); nodeIdx.push(i); } });
-export const NODES = nodeStation;
-
-const mctl = MAIN.map((r): Ctl => ({ x: r[2], y: r[3], zP: r[4], wP: r[5], zF: r[6], wF: r[7] }));
-const at = (i: number) => mctl[(i + mctl.length) % mctl.length];
-
-const loop = [...mctl, mctl[0]];
-export const main: Edge = sample('M', 'main', at(-1), loop, at(1), 0, LAP, [0.6, 0.6]);
-
-export const PORTALS = [
-  { id: 'PT1', from: 485, to: 625, at: 555, off: 15 },
-  { id: 'PT2', from: 1219, to: 1347, at: 1283, off: 12 },
-  { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 },
-];
-
-const SIDE_META: Record<string, { rough: [number, number]; section?: SectionId; config?: 'A' | 'B' }> = {
-  K2: { rough: [1.2, 1.2] }, J8: { rough: [1.0, 1.0] },
-  X4: { rough: [0.8, 0.8], section: 'S4', config: 'A' }, Y4: { rough: [1.6, 1.5], section: 'S4', config: 'B' },
-  X6: { rough: [1.5, 1.5], section: 'S6', config: 'A' }, Y6: { rough: [0.8, 0.8], section: 'S6', config: 'B' },
-  X10: { rough: [1.2, 1.2], section: 'S10', config: 'A' }, Y10: { rough: [1.35, 1.4], section: 'S10', config: 'B' },
-};
-
-const sides = Object.entries(SIDE).map(([id, s]) => {
-  const a = nodeIdx[s.from], b = nodeIdx[s.to];
-  const pts: Ctl[] = [mctl[a], ...s.pts.map((p) => ({ x: p[0], y: p[1], zP: p[2], zF: p[3], wP: p[4], wF: p[4] })), mctl[b]];
-  // Verbreed de aansluiting niet tot de volle knoopbreedte: de zijroute houdt haar eigen maat.
-  pts[0] = { ...pts[0], wP: 14, wF: 14 }; pts[pts.length - 1] = { ...pts[pts.length - 1], wP: 14, wF: 14 };
-  const m = SIDE_META[id];
-  const e = sample(id, 'side', at(a - 1), pts, at(b + 1), nodeStation[s.from], nodeStation[s.to], m.rough, id === 'J8');
-  e.section = m.section; e.config = m.config;
-  return e;
-});
-
 const smooth = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 
-const portalEdges = PORTALS.map((p) => {
-  const i0 = Math.round((p.from / LAP) * (main.n - 1)), i1 = Math.round((p.to / LAP) * (main.n - 1)), n = i1 - i0 + 1;
-  const f = () => new Float32Array(n);
-  const e: Edge = { id: p.id, kind: 'portal', from: p.from, to: p.to, rough: [0.5, 0.5], n, step: main.step, length: 0, x: f(), y: f(), zP: f(), zF: f(), wP: f().fill(6.5), wF: f().fill(6.5), tx: f(), ty: f(), curv: f() };
-  const ramp = 0.36;
-  for (let i = 0; i < n; i++) {
-    const u = i / (n - 1), o = p.off * Math.min(smooth(u / ramp), smooth((1 - u) / ramp)), j = i0 + i;
-    e.x[i] = main.x[j] + main.ty[j] * o; e.y[i] = main.y[j] - main.tx[j] * o; // rechts van de rijrichting
-    e.zP[i] = main.zP[j]; e.zF[i] = main.zF[j];
-    if (i) e.length += Math.hypot(e.x[i] - e.x[i - 1], e.y[i] - e.y[i - 1]);
-  }
-  e.step = e.length / (n - 1);
-  finish(e);
-  return e;
-});
+export let TRACK: TrackDef, LAP = 0, NODES: number[] = [], main: Edge, EDGES: Edge[] = [], PORTALS: PortalDef[] = [], J8_LIP = -1, J8_GAP = 0;
+export let edgeById = new Map<string, Edge>();
+export const DEFS: Record<TrackId, TrackDef> = { dual: DUAL, neon: NEON };
+const listeners: (() => void)[] = [];
+/** Alles wat van de baan afhangt meldt zich hier en rekent zichzelf opnieuw uit. */
+export function onTrack(f: () => void) { listeners.push(f); f(); }
+export function useTrack(id: TrackId) { if (TRACK?.id === id) return; build(DEFS[id]); for (const f of listeners) f(); }
 
-export const EDGES: Edge[] = [main, ...sides, ...portalEdges];
-export const edgeById = new Map(EDGES.map((e) => [e.id, e]));
+function build(def: TrackDef) {
+  TRACK = def; LAP = def.lap; PORTALS = def.portals;
+  const nodeStation: number[] = [], nodeIdx: number[] = [];
+  def.main.forEach((r, i) => { if (r[0].startsWith('N')) { nodeStation.push(r[1]); nodeIdx.push(i); } }); NODES = nodeStation;
+  const mctl = def.main.map((r): Ctl => ({ x: r[2], y: r[3], zP: r[4], wP: r[5], zF: r[6], wF: r[7] })), at = (i: number) => mctl[(i + mctl.length) % mctl.length];
+  main = sample('M', 'main', at(-1), [...mctl, mctl[0]], at(1), 0, LAP, [0.6, 0.6]);
+  const sides = Object.entries(def.side).map(([id, s]) => {
+    const a = nodeIdx[s.from], b = nodeIdx[s.to];
+    const pts: Ctl[] = [mctl[a], ...s.pts.map((p) => ({ x: p[0], y: p[1], zP: p[2], zF: p[3], wP: p[4], wF: p[4] })), mctl[b]];
+    // Verbreed de aansluiting niet tot de volle knoopbreedte: de zijroute houdt haar eigen maat.
+    pts[0] = { ...pts[0], wP: 14, wF: 14 }; pts[pts.length - 1] = { ...pts[pts.length - 1], wP: 14, wF: 14 };
+    const e = sample(id, 'side', at(a - 1), pts, at(b + 1), nodeStation[s.from], nodeStation[s.to], s.rough, s.linear); e.section = s.section; e.config = s.config; e.only = s.only; return e;
+  });
+  J8_LIP = -1; J8_GAP = 0; const j8 = sides.find((e) => e.id === 'J8'); if (j8) gap(j8);
+  for (const j of def.jumps) {
+    const e = j.edge === 'M' ? main : sides.find((q) => q.id === j.edge)!, lip = Math.round(((j.at - e.from) / (e.to - e.from)) * (e.n - 1)); (e.lips ??= []).push(lip);
+    for (let i = Math.max(0, lip - Math.ceil(j.run / e.step)); i <= lip; i++) { const u = 1 - ((lip - i) * e.step) / j.run; if (u <= 0) continue; if (j.only !== 1) e.zP[i] += j.h * u * u; if (j.only !== 0) e.zF[i] += j.h * u * u; }
+    for (let i = lip + 1; i < e.n; i++) { const u = 1 - ((i - lip) * e.step) / 7; if (u <= 0) break; if (j.only !== 1) e.zP[i] += j.h * u; if (j.only !== 0) e.zF[i] += j.h * u; } // steile achterkant
+  }
+  const portalEdges = PORTALS.map((p) => {
+    const i0 = Math.round((p.from / LAP) * (main.n - 1)), i1 = Math.round((p.to / LAP) * (main.n - 1)), n = i1 - i0 + 1;
+    const f = () => new Float32Array(n);
+    const e: Edge = { id: p.id, kind: 'portal', from: p.from, to: p.to, rough: [0.5, 0.5], n, step: main.step, length: 0, x: f(), y: f(), zP: f(), zF: f(), wP: f().fill(6.5), wF: f().fill(6.5), tx: f(), ty: f(), curv: f() };
+    const ramp = 0.36;
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1), o = p.off * Math.min(smooth(u / ramp), smooth((1 - u) / ramp)), j = i0 + i;
+      e.x[i] = main.x[j] + main.ty[j] * o; e.y[i] = main.y[j] - main.tx[j] * o; // rechts van de rijrichting
+      e.zP[i] = main.zP[j]; e.zF[i] = main.zF[j];
+      if (i) e.length += Math.hypot(e.x[i] - e.x[i - 1], e.y[i] - e.y[i - 1]);
+    }
+    e.step = e.length / (n - 1);
+    finish(e);
+    return e;
+  });
+  EDGES = [main, ...sides, ...portalEdges]; edgeById = new Map(EDGES.map((e) => [e.id, e]));
+  grid.clear();
+  EDGES.forEach((e, k) => { for (let i = 0; i < e.n; i++) { const c = key(Math.floor(e.x[i] / CELL), Math.floor(e.y[i] / CELL)); let l = grid.get(c); if (!l) grid.set(c, (l = [])); l.push(k * 65536 + i); } });
+}
 
 /** Station langs de hoofdroute voor monster i van een route. */
 export const stationAt = (e: Edge, i: number) => e.from + (i / (e.n - 1)) * (e.to - e.from);
 export const zAt = (e: Edge, i: number, t: Timeline) => (t ? e.zF : e.zP)[i];
 export const wAt = (e: Edge, i: number, t: Timeline) => (t ? e.wF : e.wP)[i];
+export const mainAt = (st: number) => Math.round(((((st % LAP) + LAP) % LAP) / LAP) * (main.n - 1));
+export const roughAt = (e: Edge, st: number, t: Timeline) => (e.kind === 'main' ? TRACK.rough(st, t) : e.rough[t]);
 
 // --- J8: de sprong. De kloof is 18 m breed en begint achter de lip op (1398, 670).
-const j8 = edgeById.get('J8')!;
+function gap(j8: Edge) {
 let lip = 0, best = 1e9;
 for (let i = 0; i < j8.n; i++) { const d = Math.hypot(j8.x[i] - 1398, j8.y[i] - 670); if (d < best) { best = d; lip = i; } }
-export const J8_LIP = lip;
-export const J8_GAP = Math.round(18 / j8.step);
+J8_LIP = lip; J8_GAP = Math.round(18 / j8.step);
 const rampBase = j8.zP[lip - Math.floor(15 / j8.step)];
 for (let i = 0; i < j8.n; i++) {
   const d = (i - lip) * j8.step;
@@ -195,19 +175,13 @@ for (let i = 0; i < j8.n; i++) {
     j8.zP[i] = z; j8.zF[i] = z;
   }
 }
+}
 
 export interface Hit { edge: Edge; i: number; dist: number; side: number; station: number }
 
 const CELL = 24;
 const grid = new Map<number, number[]>();
 const key = (cx: number, cy: number) => cx * 1000 + cy;
-EDGES.forEach((e, k) => {
-  for (let i = 0; i < e.n; i++) {
-    const c = key(Math.floor(e.x[i] / CELL), Math.floor(e.y[i] / CELL));
-    let l = grid.get(c); if (!l) grid.set(c, (l = [])); l.push(k * 65536 + i);
-  }
-});
-
 /** Kortste afstand tussen twee stations op de gesloten ronde. */
 export function stationDelta(a: number, b: number) {
   let d = a - b; if (d > LAP / 2) d -= LAP; if (d < -LAP / 2) d += LAP; return d;
@@ -233,3 +207,5 @@ export function nearest(x: number, y: number, near?: number, window = 130, maxR 
   const dx = x - be.x[bi], dy = y - be.y[bi];
   return { edge: be, i: bi, dist: Math.hypot(dx, dy), side: be.tx[bi] * dy - be.ty[bi] * dx, station: stationAt(be, bi) };
 }
+
+useTrack('dual');

@@ -1,4 +1,4 @@
-import { EDGES, LAP, PORTALS, main, stationAt } from './track';
+import { EDGES, LAP, PORTALS, main, onTrack, stationAt } from './track';
 import { HOT } from './body';
 import { isOpen } from './sections';
 import type { Car, Sim } from './sim';
@@ -6,15 +6,17 @@ import type { Car, Sim } from './sim';
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0').replace('.', ',')}`;
 /** Afslagen: kant bepaald uit de ligging halverwege de zijroute. */
-const TURNS = EDGES.filter((e) => e.kind !== 'main').map((e) => {
+let TURNS: { e: (typeof EDGES)[0]; left: boolean }[] = [];
+onTrack(() => { TURNS = EDGES.filter((e) => e.kind !== 'main').map((e) => {
   const i = Math.round(e.n * (e.kind === 'portal' ? 0.5 : 0.3)), m = Math.round((stationAt(e, i) / LAP) * (main.n - 1));
   const s = main.tx[m] * (e.y[i] - main.y[m]) - main.ty[m] * (e.x[i] - main.x[m]);
   return { e, left: s > 0 };
-});
+}); });
 
 export class Hud {
   private last: Record<string, string> = {}; private msgT = 0; private heat = 0; private g = $<HTMLCanvasElement>('map').getContext('2d')!; private base = document.createElement('canvas');
-  constructor() {
+  constructor() { onTrack(() => this.draw()); }
+  private draw() {
     this.base.width = 300; this.base.height = 225; const g = this.base.getContext('2d')!; g.lineCap = 'round'; g.lineJoin = 'round';
     const path = (e: (typeof EDGES)[0]) => { g.beginPath(); for (let i = 0; i < e.n; i += 4) g.lineTo(...this.xy(e.x[i], e.y[i])); if (e.kind === 'main') g.closePath(); };
     for (const [w, c] of [[9, 'rgba(0,0,0,.55)'], [5, '#e9e4d8']] as [number, string][]) { path(main); g.lineWidth = w; g.strokeStyle = c; g.stroke(); }
@@ -34,7 +36,7 @@ export class Hud {
     const h = me.body.heat, hk = $('heat'); hk.querySelector('i')!.style.width = `${h * 100}%`; hk.classList.toggle('hot', h > HOT && h >= this.heat); hk.classList.toggle('cold', h < this.heat); this.heat = h;
     this.msgT -= dt; if (this.msgT < 0) $('msg').style.opacity = '0';
     let hint = ''; if (me.wrongWay > 1.2) hint = 'Verkeerde richting'; else if (me.stuck > 2.5) hint = 'Vast? Druk op Herstel (R)'; else if (me.edge === main) {
-      const a = TURNS.map((q) => ({ ...q, d: q.e.from - me.station })).filter((q) => q.d > -15 && q.d < 190 && isOpen(q.e, sim.sections)).sort((p, q) => p.d - q.d)[0];
+      const a = TURNS.map((q) => ({ ...q, d: q.e.from - me.station })).filter((q) => q.d > -15 && q.d < 190 && isOpen(q.e, sim.sections, me.timeline)).sort((p, q) => p.d - q.d)[0];
       if (a) { const n = a.e.kind === 'portal' ? `Portal naar ${me.timeline ? 'Present' : 'Future'}` : 'Zijroute'; hint = a.left ? `◀ ${n}` : `${n} ▶`; } }
     if (!hint) for (const s of sim.sections) { const dx = s.ax - me.x, dy = s.ay - me.y, f = dx * Math.cos(me.yaw) + dy * Math.sin(me.yaw), l = dy * Math.cos(me.yaw) - dx * Math.sin(me.yaw); if (s.integrity > 0 && f > 4 && f < 130 && Math.abs(l) < 60) hint = `${l > 0 ? '◀ ' : ''}Breekbaar: ${s.label[me.timeline]}${l > 0 ? '' : ' ▶'}`; }
     this.set('hint', hint);

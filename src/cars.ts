@@ -4,7 +4,7 @@ import { A, type World } from './world';
 import { Dents, refine } from './dents';
 import { height } from './terrain';
 import { SPECS, type Car, type ClassId, type Hit } from './sim';
-import type { Timeline } from './track';
+import { TRACK, type Timeline } from './track';
 
 type Wheel = { x: number; y: number; z: number; node: string; r: number; front: boolean };
 const four = (x: number, zf: number, zr: number, y: number, nf: string, nr: string, xr = x, yr = y): Wheel[] => [1, -1].flatMap((s) => [
@@ -16,8 +16,6 @@ const WHEELS: Record<ClassId, Wheel[]> = {
 };
 /** Uitlaten: x (links en rechts), hoogte, lengteplek en straal van de vlam. */
 const EXHAUST: Record<ClassId, [number, number, number, number]> = { rally: [0.32, 0.42, -2.05, 0.1], buggy: [0.2, 0.72, -1.72, 0.1], truck: [0.62, 0.85, -2.5, 0.16] };
-/** Zones waar de tijdlijnen elkaar raken: tegenstanders uit de andere tijdlijn zijn er zichtbaar als schim. */
-const BREACH = [[1640, 1820], [2870, 2990], [4150, 4300]];
 
 export class CarView {
   root = new THREE.Group(); body = new THREE.Group();
@@ -94,7 +92,7 @@ export class Fleet {
       const v = this.views[i], p = v.prev, q = v.cur, l = (k: number) => p[k] + (q[k] - p[k]) * a, b = c.body, ch = b.s;
       v.q.set(p[3], p[4], p[5], p[6]).slerp(this.q2.set(q[3], q[4], q[5], q[6]), a); v.root.quaternion.copy(v.q);
       this.tmp.set(0, -b.ride, 0).applyQuaternion(v.q); v.root.position.set(l(0) - 900 + this.tmp.x, l(1) - 1490 + this.tmp.y, l(2) + 650 + this.tmp.z);
-      const same = c.timeline === tl, br = !same && BREACH.some(([s, e]) => c.station > s && c.station < e && focus.station > s - 60 && focus.station < e + 60);
+      const same = c.timeline === tl, br = !same && TRACK.breach.some(([s, e]) => c.station > s && c.station < e && focus.station > s - 60 && focus.station < e + 60);
       v.root.visible = same || br; if (!v.root.visible) return;
       if (br !== v.ghosted) { v.ghosted = br; v.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.mat) { m.material = br ? this.ghostMat : m.userData.mat; m.castShadow = !br; } }); }
       if (c.ghost > 0 && Math.floor(world.uni.uTime.value * 9) % 2) v.root.visible = false;
@@ -102,7 +100,7 @@ export class Fleet {
       v.wheels.forEach((w, k) => { const n = b.wheels.find((u) => u.front === w.w.front && u.x > 0 === w.w.x > 0)!; w.spin.rotation.x = n.spin; if (w.w.front) w.o.rotation.y = -st; w.o.position.y = b.ride + 0.13 - ch.L + n.comp; w.o.visible = !(v.lost & (1 << k)); });
       for (const w of v.flames) { w.visible = b.boosting && !br; w.scale.set(1, 1, (c.spec.id === 'truck' ? 1.5 : 1.1) * (0.7 + Math.random() * 0.6)); }
       const f = Math.abs(b.speed); v.tail.emissiveIntensity = b.wrecked ? 0 : c.input.brake > 0 || c.input.hand ? 5 : 0.9;
-      const wet = c.z < 1494.5 && c.timeline === 0; v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
+      const wet = TRACK.city || (c.z < 1494.5 && c.timeline === 0); v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
     });
     for (let i = this.debris.length - 1; i >= 0; i--) { // losse wielen en scherven
       const d = this.debris[i]; d.t -= dt; d.o.visible = d.tl === tl; if (d.t < 0) { d.o.removeFromParent(); this.debris.splice(i, 1); continue; }

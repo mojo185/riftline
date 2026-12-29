@@ -1,4 +1,5 @@
-import { edgeById, main, type Edge, type SectionId, type Timeline } from './track';
+import { height } from './terrain';
+import { TRACK, edgeById, main, type Edge, type SectionId, type Timeline } from './track';
 
 /** Toestanden uit Dual Peaks v0.2, hoofdstuk 9.3. */
 export type SState = 'INTACT' | 'DESTRUCTION_PENDING' | 'EFFECT_ARMED' | 'EFFECT_TRANSITION' | 'EFFECT_APPLIED' | 'EXPIRED';
@@ -15,16 +16,10 @@ export interface Section {
 }
 export type SectionEvent = { section: Section; type: 'broken' | 'expired' | 'armed' | 'transition' | 'applied' | 'postponed' };
 
-const mk = (id: SectionId, anchor: string, label: [string, string], l: number[], a: number[], x: string, y: string): Section => ({
-  id, anchor, label, AL: l[0], LV: l[1], DL: l[2], MG: l[3], ax: a[0], ay: a[1], az: a[2], X: edgeById.get(x)!, Y: edgeById.get(y)!,
+export const createSections = (): Section[] => TRACK.sections.map((d) => ({
+  id: d.id, anchor: d.anchor, label: d.label, AL: d.AL, LV: d.LV, DL: d.DL, MG: d.MG, ax: d.x, ay: d.y, az: height(d.x, d.y, 0), X: edgeById.get(d.X)!, Y: edgeById.get(d.Y)!,
   state: 'INTACT', config: 'A', integrity: 100, highestLapAL: 0, targetLap: 0, activeLap: 0, timer: 0,
-});
-
-export const createSections = (): Section[] => [
-  mk('S4', 'A4', ['Schraagbrug', 'Magneetpyloon'], [1580, 1606, 1829, 2095], [817.9, 241.9, 1519.8], 'X4', 'Y4'),
-  mk('S6', 'A6', ['Mijnsteun M-05', 'Stabilisator M-05'], [1760, 1829, 2166, 2629], [1126.2, 223.9, 1511.6], 'X6', 'Y6'),
-  mk('S10', 'A10', ['Hijstoren', 'Debietregelaar'], [3195, 3243, 3511, 3852], [1122.8, 1014.8, 1558.3], 'X10', 'Y10'),
-];
+}));
 
 export const TRANSITION = 4; // 0,25 s voorsprong + 3,75 s beweging
 
@@ -60,7 +55,8 @@ export function stepSections(sections: Section[], racers: Racer[], laps: number,
 }
 
 /** Tijdens de overgang zijn X en Y allebei dicht. */
-export function isOpen(e: Edge, sections: Section[]) {
+export function isOpen(e: Edge, sections: Section[], t?: Timeline) {
+  if (t !== undefined && e.only !== undefined && e.only !== t) return false;
   if (!e.section) return true;
   const s = sections.find((q) => q.id === e.section)!;
   return s.state !== 'EFFECT_TRANSITION' && s.config === e.config;

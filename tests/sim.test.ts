@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { EDGES, LAP, main, nearest, wAt, zAt, type Timeline } from '../src/track';
-import { height } from '../src/terrain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EDGES, LAP, TRACK, WALL, main, nearest, useTrack, wAt, zAt, type Timeline } from '../src/track';
+import { height, wallDist } from '../src/terrain';
 import { SPECS, Sim } from '../src/sim';
 import { Body } from '../src/body';
 import { createSections, isOpen, stepSections, type Racer } from '../src/sections';
@@ -85,4 +85,20 @@ describe('boost', () => {
     const c = drive(true, 0); c.heat = 0.99; c.step(1 / 60, { throttle: 1, brake: 0, steer: 0, hand: false, boost: true }, 0, 1, 46); expect(c.wrecked).toBe(0);
     c.step(1 / 10, { throttle: 0, brake: 0, steer: 0, hand: false, boost: true }, 0, 1, 46); expect(c.heat).toBeLessThan(0.99); c.heat = 0.999; c.step(1 / 60, { throttle: 1, brake: 0, steer: 0, hand: false, boost: true }, 0, 1, 46); expect(c.wrecked).toBeGreaterThan(0);
   });
+});
+
+describe('Neon Divide', () => {
+  beforeAll(() => useTrack('neon')); afterAll(() => useTrack('dual'));
+  it('heeft wegen op de ontworpen hoogte, met veel verschil tussen heden en toekomst', () => {
+    let most = 0; const bad: string[] = [];
+    for (const t of [0, 1] as Timeline[]) for (const e of EDGES) { if (e.only !== undefined && e.only !== t) continue; for (let i = 4; i < e.n - 4; i += 3) { if (e.lips?.some((l) => i > l - 2 && i < l + 6)) continue; if (Math.abs(height(e.x[i], e.y[i], t) - zAt(e, i, t)) > 0.7) bad.push(`${e.id}@${i} t${t}`); if (wallDist(e.x[i], e.y[i], t) > -1.8) bad.push(`smal ${e.id}@${i}`); if (e === main) most = Math.max(most, zAt(e, i, 1) - zAt(e, i, 0)); } }
+    expect(bad).toEqual([]); expect(most).toBeGreaterThan(20);
+  });
+  it('legt de activatielijn minstens negen seconden voor de splitsing', () => { const s = TRACK.sections[0]; expect((s.DL - s.AL) / (49 * 1.24)).toBeGreaterThan(9); });
+  it('wordt door bots uitgereden, binnen de wanden en in de verwachte tijd', () => {
+    const s = new Sim(2, null, 21); s.started = true; let recovers = 0, portals = 0, out = 0;
+    while (s.time < 420 && s.cars.some((c) => !c.finished)) { s.step(1 / 60); for (const c of s.cars) if (wallDist(c.x, c.y, c.timeline) > WALL + 0.5) out++; for (const e of s.events) { if (e.type === 'recover') recovers++; if (e.type === 'portal') portals++; } }
+    expect(s.cars.every((c) => c.finished > 0)).toBe(true); expect(recovers).toBeLessThan(12); expect(portals).toBeGreaterThan(3); expect(out).toBe(0);
+    const best = Math.min(...s.cars.map((c) => c.bestLap)); expect(best).toBeGreaterThan(120); expect(best).toBeLessThan(180);
+  }, 60000);
 });
