@@ -51,7 +51,7 @@ const camP = new THREE.Vector3(), camL = new THREE.Vector3(); let camYaw = 0;
 let net: Net | null = null, name = ''; try { name = localStorage.getItem('rl-naam') ?? ''; } catch { /* opslag geblokkeerd */ }
 function setup(m?: StartMsg) { sim = m && net ? new Sim(m.laps, null, m.seed, net.toSlots(m)) : new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); if (m && net) net.attach(sim, m); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.buildSections(sim.sections); look(0); }
 function begin(m?: StartMsg) {
-  setup(m); mode = 'count'; countT = 3.6; paused = false; acc = 0; camYaw = me.yaw; camP.set(0, 0, 0); ui(''); $('hud').hidden = false; $('touch').hidden = !coarse; document.body.classList.add('racing'); sound.start(); hud.msg('Eerst bij de portal? Tegenstanders in de andere tijdlijn kunnen je niet raken.', 3.4);
+  setup(m); mode = 'count'; countT = 3.6; paused = false; acc = 0; camYaw = me.yaw; camP.set(0, 0, 0); ui(''); $('hud').hidden = false; $('touch').hidden = !coarse; document.body.classList.add('racing'); sound.start();
   if (coarse && document.fullscreenEnabled) document.documentElement.requestFullscreen().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
 }
 function toMenu() { net?.close(); net = null; toGarage(); menu(); }
@@ -174,7 +174,7 @@ function frame(now: number) {
 function tick(dt: number) {
   const inp = ctl.read(dt);
   if (mode !== 'menu') {
-    if (mode === 'count') { const b = Math.ceil(countT); countT -= dt; const n = Math.ceil(countT); if (n !== b && n <= 3) sound.beep(n <= 0); hud.count(n > 0 && n <= 3 ? String(n) : ''); if (countT <= 0) { mode = 'race'; sim.started = true; hud.count('Rijden'); setTimeout(() => hud.count(''), 900); } }
+    if (mode === 'count') { const b = Math.ceil(countT); countT -= dt; const n = Math.ceil(countT); if (n !== b && n <= 3) sound.beep(n <= 0); hud.count(n > 0 && n <= 3 ? String(n) : ''); if (countT <= 0) { mode = 'race'; sim.started = true; hud.count('Rijden'); setTimeout(() => { hud.count(''); hud.msg('In de andere tijdlijn kan niemand je raken. Neem een portal.', 4); }, 1200); } }
     acc += dt; while (acc >= DT) { acc -= DT; if (!me.finished && !auto) me.input = paused ? { throttle: 0, brake: 0, steer: 0, hand: false } : { ...inp }; sim.step(DT); net?.tick(DT); fleet.store(sim.cars); if (sim.events.length) events(sim.events); }
     if (mode === 'done') { resT += dt; if (resT > 1) { resT = 0; const f = document.activeElement?.id; results(); if (f) $(f)?.focus(); } }
   }
