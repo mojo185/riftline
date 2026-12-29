@@ -16,7 +16,12 @@ export const SPECS: Record<ClassId, Spec> = {
 };
 
 export interface Input { throttle: number; brake: number; steer: number; hand: boolean }
+/** Startplaats in een kamer. mine = jouw auto, remote = wordt door een ander toestel gereden. */
+export interface Slot { cls: ClassId; name: string; bot: boolean; mine: boolean; remote: boolean }
+/** Laatste ontvangen stand van een auto op een ander toestel. */
+export interface NetPose { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; yawRate: number; pitch: number; roll: number; age: number; progress: number; edge: Edge }
 export interface Car extends Racer {
+  net: NetPose | null;
   id: number; name: string; spec: Spec; player: boolean; bot: boolean; remote: boolean; color: number;
   x: number; y: number; z: number; vx: number; vy: number; vz: number;
   yaw: number; pitch: number; roll: number; yawRate: number;
@@ -28,7 +33,7 @@ export interface Car extends Racer {
 }
 export type SimEvent =
   | { type: 'portal'; car: Car } | { type: 'crash'; car: Car; power: number } | { type: 'recover'; car: Car }
-  | { type: 'land'; car: Car; power: number } | { type: 'anchorHit'; car: Car; section: Section } | { type: 'lap'; car: Car; time: number }
+  | { type: 'land'; car: Car; power: number } | { type: 'anchorHit'; car: Car; section: Section; dmg: number } | { type: 'lap'; car: Car; time: number }
   | { type: 'finish'; car: Car } | { type: 'section'; ev: SectionEvent };
 
 const G = 9.81;
@@ -44,8 +49,11 @@ export class Sim {
   started = false;
   events: SimEvent[] = [];
   private seed: number;
-  constructor(public laps: number, playerClass: ClassId | null, seed = 7) {
+  /** Alleen de host rekent bots en de gevolgen van gebroken steunen uit. */
+  host = true;
+  constructor(public laps: number, playerClass: ClassId | null, seed = 7, slots?: Slot[]) {
     this.seed = seed;
+    if (slots) { slots.forEach((q, i) => { const c = this.spawn(i, q.name, SPECS[q.cls], q.mine, -(i < 4 ? 12 : 26), ((i % 4) - 1.5) * 5.2); c.bot = q.bot; c.remote = q.remote; this.cars.push(c); }); return; }
     const order: ClassId[] = ['rally', 'truck', 'buggy', 'rally', 'buggy', 'truck', 'buggy', 'rally'];
     for (let i = 0; i < 8; i++) {
       const player = playerClass !== null && i === 5; // speler start op de tweede rij
@@ -60,13 +68,16 @@ export class Sim {
     const st = (progress + LAP) % LAP, i = Math.round((st / LAP) * (main.n - 1));
     const x = main.x[i] - main.ty[i] * lat, y = main.y[i] + main.tx[i] * lat;
     return {
-      id, name, spec, player, bot: !player, remote: false, color: COLORS[id], x, y, z: height(x, y, 0), vx: 0, vy: 0, vz: 0,
+      id, name, spec, player, bot: !player, remote: false, net: null, color: COLORS[id], x, y, z: height(x, y, 0), vx: 0, vy: 0, vz: 0,
       yaw: Math.atan2(main.ty[i], main.tx[i]), pitch: 0, roll: 0, yawRate: 0, grounded: true, air: 0, landing: 0, slip: 0, timeline: 0,
       progress, station: st, prevStation: st, lap: Math.floor(progress / LAP) + 1, edge: main, side: lat, dist: Math.abs(lat),
       input: { throttle: 0, brake: 0, steer: 0, hand: false }, steerPos: 0, ghost: 0, stuck: 0, finished: 0, hits: {}, damage: 0, lastPortal: -9, wrongWay: 0,
       route: null, decided: -1, lane: (this.rnd() - 0.5) * 1.1, laneNow: clamp(lat / 9, -1, 1), skill: 0.93 + this.rnd() * 0.07, bestLap: 0, lapStart: 0,
     };
   }
+
+  /** De host is weg of een speler stopt: deze auto rijdt hier verder als bot. */
+  adopt(c: Car) { c.remote = false; c.bot = true; c.net = null; c.route = null; c.decided = -1; c.stuck = 0; }
 
   get ranking() {
     return [...this.cars].sort((a, b) => (a.finished && b.finished ? a.finished - b.finished : a.finished ? -1 : b.finished ? 1 : b.progress - a.progress));
@@ -76,13 +87,27 @@ export class Sim {
     this.events = [];
     if (this.started) this.time += dt;
     for (const c of this.cars) {
+      if (c.remote) { this.follow(c, dt); continue; }
       if (c.bot || c.finished) this.drive(c, dt);
       if (!this.started) c.input.throttle = 0;
       this.move(c, dt);
     }
     this.collide();
-    for (const c of this.cars) this.track(c, dt);
-    if (this.started) for (const ev of stepSections(this.sections, this.cars.filter((c) => !c.finished), this.laps, dt)) this.events.push({ type: 'section', ev });
+    for (const c of this.cars) if (!c.remote) this.track(c, dt);
+    if (this.started && this.host) for (const ev of stepSections(this.sections, this.cars.filter((c) => !c.finished), this.laps, dt)) this.events.push({ type: 'section', ev });
+  }
+
+  /** Auto van een ander toestel: vooruit rekenen en de fout rustig wegwerken. */
+  private follow(c: Car, dt: number) {
+    c.prevStation = c.station; const n = c.net; if (!n) return;
+    n.age += dt; if (n.age > 0.6) { const k = Math.exp(-dt * 5); n.vx *= k; n.vy *= k; n.vz = 0; }
+    n.x += n.vx * dt; n.y += n.vy * dt; n.z += n.vz * dt; if (n.age < 0.3) n.yaw += n.yawRate * dt;
+    const g = height(n.x, n.y, c.timeline); if (c.grounded || n.z < g) n.z = Math.max(g, n.z - 6 * dt);
+    const ex = n.x - c.x, ey = n.y - c.y, far = Math.hypot(ex, ey) > 14, k = far ? 1 : 1 - Math.exp(-dt * 9);
+    c.x += c.vx * dt + (n.x - c.x - c.vx * dt) * k; c.y += c.vy * dt + (n.y - c.y - c.vy * dt) * k; c.z += (n.z - c.z) * (far ? 1 : 1 - Math.exp(-dt * 16));
+    c.vx += (n.vx - c.vx) * k; c.vy += (n.vy - c.vy) * k; c.vz = n.vz; c.yawRate = n.yawRate;
+    c.yaw += Math.atan2(Math.sin(n.yaw - c.yaw), Math.cos(n.yaw - c.yaw)) * k; c.pitch += (n.pitch - c.pitch) * k; c.roll += (n.roll - c.roll) * k; c.landing *= Math.exp(-dt * 6);
+    c.progress = n.progress; c.station = ((n.progress % LAP) + LAP) % LAP; c.edge = n.edge; if (c.ghost > 0) c.ghost -= dt;
   }
 
   private move(c: Car, dt: number) {
@@ -199,7 +224,7 @@ export class Sim {
     const v = c.vx * nx + c.vy * ny;
     if (v > 0) { c.vx -= nx * v * 1.25; c.vy -= ny * v * 1.25; const f = 1 - Math.min(0.25, v * 0.012); c.vx *= f; c.vy *= f; if (v > 3) this.bump(c, v); }
   }
-  private bump(c: Car, v: number) { if (c.ghost <= 0) c.damage = Math.min(100, c.damage + Math.max(0, v - 4) * 0.9); this.events.push({ type: 'crash', car: c, power: v }); }
+  private bump(c: Car, v: number) { if (c.ghost <= 0 && !c.remote) c.damage = Math.min(100, c.damage + Math.max(0, v - 4) * 0.9); this.events.push({ type: 'crash', car: c, power: v }); }
 
   private collide() {
     const cs = this.cars;
@@ -224,12 +249,12 @@ export class Sim {
       }
     }
     for (const c of cs) {
-      if (c.ghost > 0) continue;
+      if (c.ghost > 0 || c.remote) continue;
       for (const s of this.sections) {
         // Anker: 10 m naast de hartlijn, alleen bewust te raken.
         if (s.integrity > 0) this.solid(c, s.ax, s.ay, 1.3, (v) => {
           const key = `${s.id}:${c.lap}`;
-          if (v >= 12 && !c.hits[key]) { c.hits[key] = 1; s.integrity = Math.max(0, s.integrity - anchorDamage(c.spec.anchorHit, v)); this.events.push({ type: 'anchorHit', car: c, section: s }); }
+          if (v >= 12 && !c.hits[key]) { c.hits[key] = 1; const dmg = anchorDamage(c.spec.anchorHit, v); s.integrity = Math.max(0, s.integrity - dmg); this.events.push({ type: 'anchorHit', car: c, section: s, dmg }); }
         });
         for (const e of [s.X, s.Y]) if (!isOpen(e, this.sections)) for (const b of blockers(e)) this.solid(c, b[0], b[1], b[2]);
       }

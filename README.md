@@ -16,6 +16,10 @@ Speel op https://mojo185.github.io/riftline/
 
 Op een telefoon staan de knoppen op het scherm.
 
+## Samen rijden
+
+Maak een kamer en deel de code van vijf tekens. Er passen acht spelers in een kamer; bots vullen de lege plaatsen. De toestellen vinden elkaar via openbare Nostr-relays en praten daarna rechtstreeks via WebRTC ([Trystero](https://github.com/dmotz/trystero), MIT). Er is geen eigen server. Op sommige mobiele of bedrijfsnetwerken lukt een rechtstreekse verbinding niet; daar is een TURN-server voor nodig.
+
 ## Ontwikkelen
 
 ```

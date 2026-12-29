@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@trystero-p2p/nostr": "^0.27.0",
     "three": "^0.188.0"
   },
   "devDependencies": {
