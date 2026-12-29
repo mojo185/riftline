@@ -1,6 +1,6 @@
 import { EDGES, LAP, PORTALS, main, onTrack, stationAt } from './track';
 import { HOT } from './body';
-import { isOpen } from './sections';
+import { canPass, isLittered } from './sections';
 import type { Car, Sim } from './sim';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -36,8 +36,8 @@ export class Hud {
     const h = me.body.heat, hk = $('heat'); hk.querySelector('i')!.style.width = `${h * 100}%`; hk.classList.toggle('hot', h > HOT && h >= this.heat); hk.classList.toggle('cold', h < this.heat); this.heat = h;
     this.msgT -= dt; if (this.msgT < 0) $('msg').style.opacity = '0';
     let hint = ''; if (me.wrongWay > 1.2) hint = 'Verkeerde richting'; else if (me.stuck > 2.5) hint = 'Vast? Druk op Herstel (R)'; else if (me.edge === main) {
-      const a = TURNS.map((q) => ({ ...q, d: q.e.from - me.station })).filter((q) => q.d > -15 && q.d < 190 && isOpen(q.e, sim.sections, me.timeline)).sort((p, q) => p.d - q.d)[0];
-      if (a) { const n = a.e.kind === 'portal' ? `Portal naar ${me.timeline ? 'Present' : 'Future'}` : 'Zijroute'; hint = a.left ? `◀ ${n}` : `${n} ▶`; } }
+      const a = TURNS.map((q) => ({ ...q, d: q.e.from - me.station })).filter((q) => q.d > -15 && q.d < 190 && canPass(q.e, sim.sections, me.timeline)).sort((p, q) => Number(isLittered(p.e, sim.sections)) - Number(isLittered(q.e, sim.sections)) || p.d - q.d)[0];
+      if (a) { const n = a.e.kind === 'portal' ? `Portal naar ${me.timeline ? 'Present' : 'Future'}` : isLittered(a.e, sim.sections) ? 'Zijroute met obstakels' : 'Zijroute'; hint = a.left ? `◀ ${n}` : `${n} ▶`; } }
     if (!hint) for (const s of sim.sections) { const dx = s.ax - me.x, dy = s.ay - me.y, f = dx * Math.cos(me.yaw) + dy * Math.sin(me.yaw), l = dy * Math.cos(me.yaw) - dx * Math.sin(me.yaw); if (s.integrity > 0 && f > 4 && f < 130 && Math.abs(l) < 60) hint = `${l > 0 ? '◀ ' : ''}Breekbaar: ${s.label[me.timeline]}${l > 0 ? '' : ' ▶'}`; }
     this.set('hint', hint);
     const g = this.g; g.clearRect(0, 0, 300, 225); g.drawImage(this.base, 0, 0);

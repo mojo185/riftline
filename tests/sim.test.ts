@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EDGES, LAP, TRACK, WALL, main, nearest, useTrack, wAt, zAt, type Timeline } from '../src/track';
+import { EDGES, LAP, TRACK, edgeById, WALL, main, nearest, useTrack, wAt, zAt, type Timeline } from '../src/track';
 import { height, wallDist } from '../src/terrain';
 import { SPECS, Sim } from '../src/sim';
 import { Body } from '../src/body';
-import { createSections, isOpen, stepSections, type Racer } from '../src/sections';
+import { canPass, createSections, isOpen, stepSections, type Racer } from '../src/sections';
 
 describe('baan', () => {
   it('heeft de lengte en kleinste straal uit de specificatie', () => {
@@ -100,5 +100,19 @@ describe('Neon Divide', () => {
     while (s.time < 420 && s.cars.some((c) => !c.finished)) { s.step(1 / 60); for (const c of s.cars) if (wallDist(c.x, c.y, c.timeline) > WALL + 0.5) out++; for (const e of s.events) { if (e.type === 'recover') recovers++; if (e.type === 'portal') portals++; } }
     expect(s.cars.every((c) => c.finished > 0)).toBe(true); expect(recovers).toBeLessThan(12); expect(portals).toBeGreaterThan(3); expect(out).toBe(0);
     const best = Math.min(...s.cars.map((c) => c.bestLap)); expect(best).toBeGreaterThan(120); expect(best).toBeLessThan(180);
+  }, 60000);
+});
+
+describe('een verstoorde zijroute', () => {
+  afterAll(() => useTrack('dual'));
+  it.each(['dual', 'neon'] as const)('blijft op %s altijd berijdbaar, voor elke wagen en in elke tijdlijn', (id) => {
+    useTrack(id);
+    for (const d of TRACK.sections) for (const t of [0, 1] as Timeline[]) for (const cls of ['buggy', 'truck'] as const) {
+      const s = new Sim(3, null, 5), c = s.cars[0], e = edgeById.get(d.X)!, q = s.sections.find((z) => z.id === d.id)!; s.cars.length = 1; Object.assign(q, { config: 'B', state: 'EFFECT_APPLIED', integrity: 0 }); expect(isOpen(e, s.sections, t)).toBe(false); expect(canPass(e, s.sections, t)).toBe(true);
+      const st = d.DL - 170, i = Math.round((st / LAP) * (main.n - 1)); (s as unknown as { rnd: () => number }).rnd = () => 0.99; c.spec = SPECS[cls]; c.body.s = SPECS[cls].chassis; Object.assign(c, { skill: 1, lane: 0, timeline: t, ram: -1, progress: st, station: st, prevStation: st, lap: 1 }); s.started = true; s.time = 5;
+      c.body.place(main.x[i], main.y[i], height(main.x[i], main.y[i], t), Math.atan2(main.ty[i], main.tx[i]), 24); let on = 0, bad = 0;
+      while (s.time < 40 && c.station < d.MG + 40) { c.route = c.station > d.DL - 150 && c.station < e.to - 4 ? e : null; s.step(1 / 60); if (c.edge === e) on++; bad += s.events.filter((v) => v.type === 'recover').length; }
+      expect([d.id, t, cls, bad, c.station > d.MG, on > 120]).toEqual([d.id, t, cls, 0, true, true]);
+    }
   }, 60000);
 });

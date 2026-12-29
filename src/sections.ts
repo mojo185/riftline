@@ -54,13 +54,18 @@ export function stepSections(sections: Section[], racers: Racer[], laps: number,
   return ev;
 }
 
-/** Tijdens de overgang zijn X en Y allebei dicht. */
+/** Vrij van puin. Tijdens de overgang geldt dat voor X noch Y. */
 export function isOpen(e: Edge, sections: Section[], t?: Timeline) {
   if (t !== undefined && e.only !== undefined && e.only !== t) return false;
   if (!e.section) return true;
   const s = sections.find((q) => q.id === e.section)!;
   return s.state !== 'EFFECT_TRANSITION' && s.config === e.config;
 }
+
+/** Een route die door destructie haar voordeel verliest blijft altijd berijdbaar, met obstakels om te ontwijken.
+ *  Alleen een route die nog niet is vrijgekomen is echt dicht. */
+export const isLittered = (e: Edge, sections: Section[]) => e.config === 'A' && !!e.section && !isOpen(e, sections);
+export const canPass = (e: Edge, sections: Section[], t?: Timeline) => isOpen(e, sections, t) || (isLittered(e, sections) && (t === undefined || e.only === undefined || e.only === t));
 
 /** Schade aan een anker volgens 7.3. speed = snelheid loodrecht op het anker. */
 export function anchorDamage(base: number, speed: number) {

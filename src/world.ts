@@ -5,6 +5,7 @@ import { CELL, FIELD, NX, NY, X0, Y0, fbm, height, ridged, river, sstep } from '
 import { MARKERS, ROCKS, TREES, bendy, type Prop } from './scatter';
 import { blockers, portalIndex, portalPosts, type Car } from './sim';
 import { isOpen, type Section } from './sections';
+import { Life } from './life';
 
 /** Licht en lucht per tijdlijn. */
 export interface Look { sun: THREE.Vector3; col: number; pow: number; env: number; bg: number; fog: number; dens: number; exp: number; head: number; noShadow?: boolean }
@@ -46,12 +47,13 @@ export class World {
   ];
   /** Wagens in beeld; verre wagens hoeven niet in de spiegel. */ cars: THREE.Object3D[] = [];
   /** 0 = buiten, 1 = onder een dak. */ indoor = 0;
+  protected life = new Life(this.sides, this.uni, false); get cheer() { return this.life.cheer; }
   dispose() { this.group.removeFromParent(); this.group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); for (const q of Array.isArray(m.material) ? m.material : [m.material]) { for (const v of Object.values(q)) if (v instanceof THREE.Texture) v.dispose(); q.dispose(); } }); this.sky.forEach((t) => t?.dispose()); this.env.forEach((t) => t?.dispose()); }
   /** Spiegelbeeld voor nat wegdek; alleen in de stad. */
   reflect(_r: THREE.WebGLRenderer, _s: THREE.Scene, _c: THREE.PerspectiveCamera, _me: Car) {}
   /** Botst een wagen op puin dat een route verspert, dan is dit het puin. */
   protected rubble(k: number, n: number): THREE.Mesh { const src = this.rocks[(k + n) % 2], r = new THREE.Mesh(src.geometry, src.material); r.scale.setScalar(1.35 - n * 0.35); return r; }
-  constructor(protected q: Quality) { this.group.add(...this.sides); }
+  constructor(protected q: Quality) { this.group.add(...this.sides); this.life = new Life(this.sides, this.uni, q.mobile); }
 
   async load(renderer: THREE.WebGLRenderer, onStep: (f: number) => void) {
     const tl = new THREE.TextureLoader(); let done = 0; const total = 12;
@@ -353,7 +355,15 @@ export class World {
     for (const [, a] of this.anchors) { a.root.forEach((r) => r.removeFromParent()); a.lines.forEach((l) => l.removeFromParent()); } this.anchors.clear();
     const e = new THREE.Euler();
     for (const s of secs) {
-      for (const ed of [s.X, s.Y]) { const g = new THREE.Group(); blockers(ed).forEach((b, k) => { for (let n = 0; n < 2; n++) { const r = this.rubble(k, n); toW(b[0] + n * 0.7, b[1] - n * 0.8, height(b[0], b[1], ed.only ?? 0) - 0.2 + n * 0.7, r.position); r.setRotationFromEuler(e.set(k * 1.3, k * 2.1 + n, n)); r.castShadow = r.receiveShadow = true; g.add(r); } }); this.group.add(g); this.barriers.set(ed.id, g); }
+      for (const ed of [s.X, s.Y]) for (const t of [0, 1] as Timeline[]) {
+        if (ed.only !== undefined && ed.only !== t) continue; const g = new THREE.Group();
+        blockers(ed).forEach((b, k) => { const f = b[2] / 1.5, z = height(b[0], b[1], t);
+          for (let n = 0; n < 2; n++) { const r = this.rubble(k, n); r.scale.multiplyScalar(f); toW(b[0] + n * 0.7 * f, b[1] - n * 0.8 * f, z - 0.2 + n * 0.7 * f, r.position); r.setRotationFromEuler(e.set(k * 1.3, k * 2.1 + n, n)); r.castShadow = r.receiveShadow = true; g.add(r); }
+          if (ed === s.X) { const l = this.box(0.14, 1.5, 0.14, this.amber); toW(b[0], b[1], z + 1.5, l.position); g.add(l); } });
+        // Smalle brug: geen losse obstakels, maar een verzakt dek met losse planken en waarschuwingspalen
+        if (ed === s.X && TRACK.side[ed.id].worn) for (let i = 8; i < ed.n - 8; i += 3) { const o = Math.sin(i * 12.9) * ed.wP[i] * 0.42, x = ed.x[i] - ed.ty[i] * o, y = ed.y[i] + ed.tx[i] * o, p = this.box(0.35, 0.07, 2.2, t ? this.steel : this.wood); toW(x, y, height(x, y, t) + 0.06, p.position); p.rotation.set(Math.sin(i * 3.1) * 0.05, yawToW(Math.atan2(ed.ty[i], ed.tx[i])) + 1.57 + Math.sin(i * 7.7) * 0.6, 0); g.add(p); if (i % 12 === 8) for (const q of [-1, 1]) { const w = (q * ed.wP[i]) / 2, u = ed.x[i] - ed.ty[i] * w, v = ed.y[i] + ed.tx[i] * w, l = this.box(0.12, 1.1, 0.12, this.amber); toW(u, v, height(u, v, t) + 0.5, l.position); g.add(l); } }
+        this.sides[t].add(g); this.barriers.set(ed.id + t, g);
+      }
       const root = [0, 1].map((t) => {
         const g = new THREE.Group(); toW(s.ax, s.ay, height(s.ax, s.ay, t as Timeline), g.position);
         const m = t ? this.steel : s.id === 'S10' ? this.rust : this.wood, h = s.id === 'S10' ? 11 : 7.5, body = new THREE.Group(); body.name = 'body'; g.add(body);
@@ -372,7 +382,7 @@ export class World {
   syncSections(secs: Section[], dt: number) {
     for (const s of secs) {
       const mv = s.state === 'EFFECT_TRANSITION' ? Math.min(1, s.timer / 3.5) : 1;
-      for (const ed of [s.X, s.Y]) { const g = this.barriers.get(ed.id); if (!g) continue; const shut = !isOpen(ed, secs); g.visible = shut; g.position.y = shut && s.state === 'EFFECT_TRANSITION' && ed === s.X ? (1 - mv) * 14 : 0; }
+      for (const ed of [s.X, s.Y]) for (const t of [0, 1]) { const g = this.barriers.get(ed.id + t); if (!g) continue; const shut = !isOpen(ed, secs); g.visible = shut; g.position.y = shut && s.state === 'EFFECT_TRANSITION' && ed === s.X ? (1 - mv) * 14 : 0; }
       const a = this.anchors.get(s.id)!, broken = s.integrity <= 0;
       for (const r of a.root) { const b = r.getObjectByName('body')!; b.rotation.x += ((broken ? 1.18 : (100 - s.integrity) * 0.0012) - b.rotation.x) * Math.min(1, dt * 1.8 + (dt ? 0 : 1)); }
       const on = s.state === 'DESTRUCTION_PENDING' || s.state === 'EFFECT_ARMED';
@@ -399,6 +409,7 @@ export class World {
   update(cam: THREE.Vector3, t: Timeline, dt: number) {
     this.uni.uTime.value += dt; this.uni.uFuture.value = t;
     this.sides[0].visible = t === 0; this.sides[1].visible = t === 1;
+    this.life.update(cam, t, dt, this.cars);
     const k = this.q.lod;
     for (const c of this.chunks) { const d = c.c.distanceTo(cam), l = d < 190 * k ? 0 : d < 420 * k ? 1 : d < 900 * k ? 2 : 3; c.mesh[t].geometry = c.geo[t][l]; }
     for (const f of this.forests) if (this.treeMats[1]) f.m.material = this.treeMats[t];

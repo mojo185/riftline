@@ -33,7 +33,7 @@ export class Net {
   private room; private hi; private lobby; private start; private car; private world; private hit; private ev; private slots: string[] = []; private sim: Sim | null = null; private t = 0; private closed = false; private timers: number[] = [];
 
   constructor(public code: string, public creator: boolean, private me: { name: string; cls: ClassId }) {
-    this.room = joinRoom({ appId: 'riftline-3', password: `rl3-${code}`, identity: 'none', maxUsers: MAX, relayConfig: { urls: RELAYS } }, code);
+    this.room = joinRoom({ appId: 'riftline-4', password: `rl4-${code}`, identity: 'none', maxUsers: MAX, relayConfig: { urls: RELAYS } }, code);
     this.hi = this.room.makeAction<Raw>('hi'); this.lobby = this.room.makeAction<Raw>('lobby'); this.start = this.room.makeAction<Raw>('start');
     this.car = this.room.makeAction<Raw>('car'); this.world = this.room.makeAction<Raw>('world'); this.hit = this.room.makeAction<Raw>('hit'); this.ev = this.room.makeAction<Raw>('ev');
     void this.room.getSelf().then((s) => { this.id = s.peerId; this.ready = true; if (creator) this.hostId = this.id; this.members.set(this.id, { id: this.id, ...me }); this.onLobby(); });

@@ -57,7 +57,7 @@ const MAIN: TrackDef['main'] = [
 // Punten per zijroute: [x, y, zPresent, zFuture, breedte]
 const SIDE: Record<string, { from: number; to: number; pts: number[][] }> = {
   K2: {"from": 1, "to": 2, "pts": [[222.0, 335.0, 1545.0, 1545.0, 6.5], [258.0, 270.0, 1546.0, 1546.0, 6.5], [325.0, 205.0, 1544.0, 1544.0, 6.5]]},
-  X4: {"from": 3, "to": 4, "pts": [[905.0, 215.0, 1511.0, 1512.0, 5.0], [1030.0, 212.0, 1509.0, 1510.0, 5.0]]},
+  X4: {"from": 3, "to": 4, "pts": [[905.0, 215.0, 1511.0, 1512.0, 7.5], [1030.0, 212.0, 1509.0, 1510.0, 7.5]]},
   Y4: {"from": 3, "to": 4, "pts": [[905.0, 240.0, 1503.0, 1503.0, 8.0], [970.0, 250.0, 1497.5, 1497.5, 8.0], [1035.0, 235.0, 1502.0, 1502.0, 8.0]]},
   X6: {"from": 5, "to": 6, "pts": [[1235.0, 215.0, 1522.0, 1522.0, 8.0], [1300.0, 250.0, 1533.0, 1533.0, 8.0], [1345.0, 305.0, 1544.0, 1544.0, 8.0], [1380.0, 365.0, 1554.0, 1554.0, 8.0]]},
   Y6: {"from": 5, "to": 6, "pts": [[1220.0, 240.0, 1521.0, 1521.0, 5.0], [1255.0, 300.0, 1531.0, 1531.0, 5.0], [1310.0, 345.0, 1542.0, 1542.0, 5.0], [1360.0, 380.0, 1553.0, 1553.0, 5.0]]},
@@ -66,11 +66,11 @@ const SIDE: Record<string, { from: number; to: number; pts: number[][] }> = {
   Y10: {"from": 9, "to": 10, "pts": [[1015.0, 1050.0, 1571.0, 1571.0, 10.0], [930.0, 1048.0, 1571.0, 1571.0, 10.0], [845.0, 1050.0, 1573.0, 1573.0, 10.0]]},
 };
 
-const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linear' | 'bots'>> = {
+const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linear' | 'bots' | 'rows' | 'worn'>> = {
   K2: { rough: [1.2, 1.2], bots: [0.45, 0.4, 0.35] }, J8: { rough: [1.0, 1.0], linear: true, bots: [0.7, 0.55, 0.45] },
-  X4: { rough: [0.8, 0.8], section: 'S4', config: 'A', bots: [0.35, 0.5, 0.12] }, Y4: { rough: [1.6, 1.5], section: 'S4', config: 'B', bots: [0.35, 0.1, 0.7] },
-  X6: { rough: [1.5, 1.5], section: 'S6', config: 'A', bots: [0.5, 0.2, 0.7] }, Y6: { rough: [0.8, 0.8], section: 'S6', config: 'B', bots: [0.6, 0.7, 0.35] },
-  X10: { rough: [1.2, 1.2], section: 'S10', config: 'A', bots: [0.35, 0.6, 0.05] }, Y10: { rough: [1.35, 1.4], section: 'S10', config: 'B', bots: [0.45, 0.3, 0.7] },
+  X4: { worn: 4.2, rough: [3, 3], section: 'S4', config: 'A', bots: [0.35, 0.5, 0.12] }, Y4: { rough: [3, 3], section: 'S4', config: 'B', bots: [0.35, 0.1, 0.7] },
+  X6: { rough: [3.4, 3.4], section: 'S6', config: 'A', bots: [0.5, 0.2, 0.7] }, Y6: { rough: [2.4, 2.4], section: 'S6', config: 'B', bots: [0.6, 0.7, 0.35] },
+  X10: { rows: 1, rough: [0.5, 0.5], section: 'S10', config: 'A', bots: [0.35, 0.6, 0.05] }, Y10: { rough: [1.3, 1.3], section: 'S10', config: 'B', bots: [0.45, 0.3, 0.7] },
 };
 export const DUAL: TrackDef = {
   id: 'dual', name: 'Dual Peaks', blurb: 'Bergpas, dam en mijn. Hoog, open en ruw.', lap: 4346, main: MAIN,

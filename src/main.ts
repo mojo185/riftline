@@ -149,7 +149,7 @@ function events(evs: SimEvent[]) {
       if (k === 'expired') { hud.msg(`${n} gebroken, maar de race eindigt voor het gevolg.`, 4); sound.break_(); }
       if (k === 'armed') hud.msg(`${n}: de tijdlijn schuift zodra de sectie leeg is.`);
       if (k === 'transition') { sound.break_(); hud.msg('De route verschuift.'); }
-      if (k === 'applied') hud.msg('Eén zijroute dicht, een andere open.');
+      if (k === 'applied') hud.msg('Nieuwe zijroute open. Op de oude liggen obstakels.');
       continue;
     }
     if (e.car !== me) continue;
@@ -205,7 +205,7 @@ function tick(dt: number) {
   if (head.visible) { const f = me.body.f, r = fleet.views[sim.cars.indexOf(me)].root.position; head.position.set(r.x + f[0] * 1.6, r.y + 0.95, r.z + f[2] * 1.6); head.target.position.set(r.x + f[0] * 22, r.y + f[1] * 22 - 0.4, r.z + f[2] * 22); }
   scene.environmentIntensity = l.env * (1 - world.indoor * 0.45); roofLight.intensity = world.indoor * 0.75; if (sun.intensity !== l.pow * (1 - world.indoor)) sun.intensity = l.pow * (1 - world.indoor);
   if (flash > 0) { flash = Math.max(0, flash - dt * 1.7); $('flash').style.opacity = String(flash * flash); }
-  sound.boost(me, !paused && mode === 'race', dt); if (mode === 'race' || mode === 'count') hud.update(sim, me, dt); sound.engine(me, !paused && (mode === 'race' || mode === 'count'));
+  sound.crowd(world.cheer, !paused && mode !== 'menu'); sound.boost(me, !paused && mode === 'race', dt); if (mode === 'race' || mode === 'count') hud.update(sim, me, dt); sound.engine(me, !paused && (mode === 'race' || mode === 'count'));
 }
 
 let auto = false; const HOLD = import.meta.env.DEV && new URLSearchParams(location.search).has('hold');

@@ -5,7 +5,7 @@ import { NEON } from './neondata';
 export type TrackId = 'dual' | 'neon';
 /** Steile rand op een route: de weg loopt op en valt dan weg. gap = kloof erachter. */
 export interface Jump { edge: string; at: number; run: number; h: number; only?: Timeline }
-export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number] }
+export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number]; /** Rijen obstakels zodra de route verstoord is. */ rows?: number; /** Ruwheid van een verstoorde route zonder losse obstakels, voor smalle bruggen. */ worn?: number }
 export interface PortalDef { id: string; from: number; to: number; at: number; off: number }
 export interface SectionDef { id: SectionId; anchor: string; label: [string, string]; AL: number; LV: number; DL: number; MG: number; x: number; y: number; X: string; Y: string }
 /** Alles wat een baan bijzonder maakt. De spelregels en de rijtechniek zijn voor alle banen gelijk. */
