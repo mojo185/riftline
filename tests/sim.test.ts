@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { EDGES, LAP, main, nearest, wAt, zAt, type Timeline } from '../src/track';
+import { height } from '../src/terrain';
+import { Sim } from '../src/sim';
+import { createSections, isOpen, stepSections, type Racer } from '../src/sections';
+
+describe('baan', () => {
+  it('heeft de lengte en kleinste straal uit de specificatie', () => {
+    expect(Math.abs(main.length - LAP)).toBeLessThan(25);
+    const r = 1 / Math.max(...main.curv.map(Math.abs));
+    expect(r).toBeGreaterThan(14); expect(r).toBeLessThan(24);
+  });
+  it('legt het wegdek op de ontworpen hoogte, in beide tijdlijnen', () => {
+    const bad: string[] = [];
+    for (const t of [0, 1] as Timeline[]) for (const e of EDGES) for (let i = 4; i < e.n - 4; i += 3) {
+      const d = Math.abs(height(e.x[i], e.y[i], t) - zAt(e, i, t));
+      if (d > 0.9 && e.id !== 'J8') bad.push(`${e.id}@${i} t${t} ${d.toFixed(2)}`);
+    }
+    expect(bad).toEqual([]);
+  });
+  it('vindt een route terug vanaf haar eigen hartlijn', () => {
+    const h = nearest(main.x[500], main.y[500])!; expect(h.edge.id).toBe('M'); expect(h.i).toBe(500); expect(wAt(main, 0, 0)).toBe(24);
+  });
+});
+
+describe('wederkerige destructie', () => {
+  const run = (breakLap: number, laps = 3) => {
+    const s = createSections(), sec = s[1], r: Racer = { station: 1700, prevStation: 1700, lap: 1 };
+    const log: string[] = [];
+    for (let k = 0; k < 9000 && r.lap <= laps; k++) {
+      r.prevStation = r.station; r.station += 3.5;
+      if (r.station >= LAP) { r.station -= LAP; r.prevStation = -1; r.lap++; }
+      if (r.lap === breakLap && r.station > 2131) sec.integrity = 0;
+      for (const e of stepSections(s, [r], laps, 0.1)) log.push(`${e.type}@${r.lap}`);
+      if (sec.state === 'DESTRUCTION_PENDING') { expect(isOpen(sec.X, s)).toBe(true); expect(isOpen(sec.Y, s)).toBe(false); }
+    }
+    return { log, sec, s };
+  };
+  it('verandert de route pas in de volgende ronde, vóór de leider aankomt', () => {
+    const { log, sec, s } = run(1);
+    expect(log).toEqual(['broken@1', 'armed@2', 'transition@2', 'applied@2']);
+    expect(isOpen(sec.X, s)).toBe(false); expect(isOpen(sec.Y, s)).toBe(true);
+  });
+  it('doet niets in de laatste ronde', () => { expect(run(3).log).toEqual(['expired@3']); });
+  it('wacht met de overgang zolang er een voertuig in de sectie staat', () => {
+    const s = createSections(), sec = s[1]; sec.integrity = 0; sec.highestLapAL = 1;
+    const parked: Racer = { station: 2300, prevStation: 2300, lap: 1 }, lead: Racer = { station: 1759, prevStation: 1758, lap: 2 };
+    stepSections(s, [parked, lead], 3, 0.1); lead.prevStation = 1759; lead.station = 1762;
+    stepSections(s, [parked, lead], 3, 0.1); expect(sec.state).toBe('EFFECT_ARMED');
+    lead.prevStation = 1762; lead.station = 1830; stepSections(s, [parked, lead], 3, 0.1);
+    expect(sec.state).toBe('DESTRUCTION_PENDING'); expect(sec.targetLap).toBe(3);
+  });
+});
+
+describe('race met acht bots', () => {
+  for (const seed of [7, 21, 99]) it(`rijdt twee rondes uit (seed ${seed})`, () => {
+    const s = new Sim(2, null, seed); s.started = true;
+    let recovers = 0, portals = 0; const used = new Set<string>(), where: string[] = [];
+    while (s.time < 420 && s.cars.some((c) => !c.finished)) {
+      s.step(1 / 60);
+      for (const c of s.cars) used.add(c.edge.id);
+      for (const e of s.events) { if (e.type === 'recover') { recovers++; where.push(`${e.car.spec.id}:${Math.round(e.car.station)}`); } if (e.type === 'portal') portals++; }
+    }
+    console.log(seed, s.ranking.map((c) => `${c.spec.id} ${c.finished.toFixed(1)}/${c.bestLap.toFixed(1)} d${c.damage.toFixed(0)} p${(c.progress / LAP).toFixed(2)}`).join(' | '), { recovers, portals }, [...used].join(' '), where.join(' '));
+    expect(s.cars.every((c) => c.finished > 0)).toBe(true);
+    expect(recovers).toBeLessThan(12); expect(portals).toBeGreaterThan(0);
+    const best = Math.min(...s.cars.map((c) => c.bestLap)); expect(best).toBeGreaterThan(120); expect(best).toBeLessThan(190);
+  }, 60000);
+});

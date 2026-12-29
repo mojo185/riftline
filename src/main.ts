@@ -1,0 +1,168 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import './style.css';
+import { World, toW, yawToW, type Quality } from './world';
+import { Fleet } from './cars';
+import { Fx } from './fx';
+import { Controls } from './input';
+import { Sound } from './audio';
+import { $, Hud, fmt } from './hud';
+import { SPECS, Sim, type Car, type ClassId, type SimEvent } from './sim';
+import { height } from './terrain';
+import { main as road, type Timeline } from './track';
+
+const coarse = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900;
+const Q: Quality = coarse ? { mobile: true, shadow: 1024, trees: 0.6, lod: 0.55, particles: 500 } : { mobile: false, shadow: 2048, trees: 1, lod: 1, particles: 1400 };
+document.body.classList.toggle('touch', coarse);
+
+const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('gl'), antialias: coarse, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
+const world = new World(Q), fleet = new Fleet(), fx = new Fx(Q.particles), sound = new Sound(), ctl = new Controls($('touch')), hud = new Hud();
+const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+const R = coarse ? 42 : 70; Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 420 });
+scene.add(world.group, fleet.group, fx.points, fx.sparks, sun, sun.target); scene.fog = new THREE.FogExp2(0xffffff, 0.001);
+
+/** Present: laag, warm licht door ochtendnevel. Future: koeler en later op de dag. */
+const LOOK = [
+  { sun: new THREE.Vector3(0.61, 0.44, 0.66), col: 0xffd9a8, pow: 4.2, env: 0.62, bg: 0.8, fog: 0xb7b9b4, dens: 0.00052, exp: 0.92 },
+  { sun: new THREE.Vector3(0.74, 0.36, 0.55), col: 0xffb98c, pow: 3.6, env: 0.6, bg: 0.72, fog: 0x8f8da0, dens: 0.0007, exp: 0.95 },
+].map((l) => ({ ...l, sun: l.sun.normalize() }));
+let shown: Timeline = 0;
+function look(t: Timeline) {
+  shown = t; const l = LOOK[t]; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
+  sun.color.set(l.col); sun.intensity = l.pow; (scene.fog as THREE.FogExp2).color.set(l.fog); (scene.fog as THREE.FogExp2).density = l.dens; renderer.toneMappingExposure = l.exp;
+}
+
+let composer: EffectComposer | null = null;
+if (!coarse) { composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })); composer.addPass(new RenderPass(scene, cam)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 1.0)); composer.addPass(new OutputPass()); }
+let pr = Math.min(devicePixelRatio, coarse ? 1.5 : 1.75);
+function size() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(pr); renderer.setSize(w, h, false); composer?.setPixelRatio(pr); composer?.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); fx.resize(h * pr); }
+addEventListener('resize', size);
+
+type Mode = 'menu' | 'count' | 'race' | 'done';
+let mode: Mode = 'menu', paused = false, sim: Sim, me: Car, cls: ClassId = 'rally', laps = 3, countT = 0, acc = 0, shake = 0, flash = 0, menuA = 0.6;
+const camP = new THREE.Vector3(), camL = new THREE.Vector3(); let camYaw = 0;
+
+function setup() { sim = new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.buildSections(sim.sections); look(0); }
+function begin() {
+  setup(); mode = 'count'; countT = 3.6; paused = false; acc = 0; camYaw = me.yaw; camP.set(0, 0, 0); ui(''); $('hud').hidden = false; $('touch').hidden = !coarse; document.body.classList.add('racing'); sound.start(); hud.msg('Eerst bij de portal? Tegenstanders in de andere tijdlijn kunnen je niet raken.', 3.4);
+  if (coarse && document.fullscreenEnabled) document.documentElement.requestFullscreen().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
+}
+function toMenu() { mode = 'menu'; paused = false; $('hud').hidden = true; $('touch').hidden = true; document.body.classList.remove('racing'); setup(); menu(); }
+
+function ui(html: string) { $('ui').innerHTML = html; }
+function on(id: string, f: () => void) { $(id).onclick = f; }
+function menu() {
+  const s = SPECS[cls], bar = (v: number) => `<i style="--v:${Math.round(v)}%"></i>`;
+  ui(`<div class="panel"><h1>RIFTLINE</h1><p>Dual Peaks. Wat je deze ronde breekt, verandert de volgende.</p>
+  <div class="row">${(['buggy', 'rally', 'truck'] as ClassId[]).map((c) => `<button data-c="${c}" aria-pressed="${c === cls}">${SPECS[c].name[0] + SPECS[c].name.slice(1).toLowerCase()}</button>`).join('')}</div>
+  <p>${s.label}. ${s.blurb}</p><div class="bars">Topsnelheid${bar((s.top - 36) * 9)}Grip${bar((s.grip - 0.8) * 560)}Terrein${bar((s.roughMax - 30) * 5.8)}Breekkracht${bar(s.anchorHit * 1.4)}</div>
+  <div class="row">${[1, 2, 3].map((n) => `<button data-l="${n}" aria-pressed="${n === laps}">${n} ${n > 1 ? 'rondes' : 'ronde'}</button>`).join('')}</div>
+  <button class="go" id="go">Start race</button>
+  <p>${coarse ? 'Stuur links, gas en rem rechts. Een controller werkt ook.' : 'Pijltjes of WASD/ZQSD rijden, spatie handrem, R herstel, Esc pauze. Een controller werkt ook.'}</p></div>`);
+  document.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => (b.onclick = () => { cls = b.dataset.c as ClassId; setup(); menu(); }));
+  document.querySelectorAll<HTMLElement>('[data-l]').forEach((b) => (b.onclick = () => { laps = +b.dataset.l!; menu(); })); on('go', begin);
+}
+function pause(p: boolean) {
+  if (mode !== 'race' && mode !== 'count') return; paused = p; sound.engine(me, false); if (!p) { ui(''); last = performance.now(); return; }
+  ui(`<div class="panel"><h2>Pauze</h2><button class="go" id="res">Verder rijden</button><button id="again">Opnieuw beginnen</button><button id="mute">${sound.on ? 'Geluid uit' : 'Geluid aan'}</button><button id="quit">Naar het menu</button></div>`);
+  on('res', () => pause(false)); on('again', begin); on('quit', toMenu); on('mute', () => { sound.mute(sound.on); pause(true); });
+}
+let resT = 0;
+function results() {
+  const r = sim.ranking, p = r.indexOf(me) + 1;
+  ui(`<div class="panel"><h2>${p === 1 ? 'Gewonnen' : `Je bent ${p}e geworden`}</h2><p>Beste ronde ${me.bestLap ? fmt(me.bestLap) : 'niet gereden'}</p><table>${r.map((c, i) => `<tr class="${c === me ? 'me' : ''}"><td>${i + 1}</td><td>${c.name}</td><td>${SPECS[c.spec.id].name[0] + SPECS[c.spec.id].name.slice(1).toLowerCase()}</td><td>${c.finished ? fmt(c.finished) : 'onderweg'}</td></tr>`).join('')}</table><button class="go" id="again">Nog een race</button><button id="quit">Naar het menu</button></div>`);
+  on('again', begin); on('quit', toMenu);
+}
+ctl.onPause = () => pause(!paused); ctl.onRecover = () => { if (mode === 'race' && !paused && !me.finished) sim.recover(me); }; ctl.onStart = () => { if (mode === 'menu') begin(); };
+$('pause').onclick = () => pause(!paused);
+document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'race') pause(true); });
+
+function events(evs: SimEvent[]) {
+  fx.handle(evs, me.timeline);
+  for (const e of evs) {
+    if (e.type === 'section') {
+      const s = e.ev.section, n = s.label[me.timeline], k = e.ev.type;
+      if (k === 'broken') { hud.msg(`${n} gebroken. De route verandert volgende ronde.`, 4.5); sound.break_(); }
+      if (k === 'expired') { hud.msg(`${n} gebroken, maar de race eindigt voor het gevolg.`, 4); sound.break_(); }
+      if (k === 'armed') hud.msg(`${n}: de tijdlijn schuift zodra de sectie leeg is.`);
+      if (k === 'transition') { sound.break_(); hud.msg('De route verschuift.'); }
+      if (k === 'applied') hud.msg('Eén zijroute dicht, een andere open.');
+      continue;
+    }
+    if (e.car !== me) continue;
+    if (e.type === 'portal') { flash = 1; $('flash').style.setProperty('--fc', me.timeline ? '#8fe9ff' : '#ffc58a'); sound.portal(); look(me.timeline); shake = 0.5; }
+    if (e.type === 'crash') { sound.crash(e.power); shake = Math.max(shake, Math.min(0.9, e.power * 0.05)); }
+    if (e.type === 'land') { sound.land(e.power); shake = Math.max(shake, Math.min(0.8, e.power * 0.055)); }
+    if (e.type === 'anchorHit') { sound.crash(14); shake = 0.9; if (e.section.integrity > 0) hud.msg(`${e.section.label[me.timeline]} beschadigd: nog ${Math.round(e.section.integrity)}%`); }
+    if (e.type === 'lap' && me.lap <= sim.laps) hud.msg(me.lap === sim.laps ? `Laatste ronde. ${fmt(e.time)}` : `Ronde ${me.lap}. ${fmt(e.time)}`);
+    if (e.type === 'recover') { camYaw = me.yaw; camP.set(0, 0, 0); }
+    if (e.type === 'finish') { mode = 'done'; $('hud').hidden = true; $('touch').hidden = true; resT = 0; results(); }
+  }
+}
+
+const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+function camera(dt: number) {
+  const v = fleet.views[sim.cars.indexOf(me)], p = v.root.position, sp = Math.hypot(me.vx, me.vy), big = me.spec.id === 'truck' ? 1.35 : 1;
+  if (mode === 'menu' || mode === 'done') {
+    menuA += dt * 0.12; const d = 7.4 * big; tmp.set(p.x + Math.cos(menuA) * d, p.y + 1.7 * big, p.z + Math.sin(menuA) * d);
+    tmp.y = Math.max(tmp.y, height(tmp.x + 900, 650 - tmp.z, me.timeline) - 1490 + 0.8); cam.position.copy(tmp); cam.lookAt(p.x, p.y + 0.8 * big, p.z); cam.setViewOffset(innerWidth, innerHeight, -innerWidth * (innerWidth > 700 ? 0.17 : 0), 0, innerWidth, innerHeight); cam.fov = 48; cam.updateProjectionMatrix(); return;
+  }
+  if (cam.view?.enabled) cam.clearViewOffset();
+  // De camera volgt een mengsel van neus en rijrichting, zodat driften leesbaar blijft.
+  const mv = Math.atan2(me.vy, me.vx), fwd = Math.cos(me.yaw) * me.vx + Math.sin(me.yaw) * me.vy; let goal = me.yaw; if (fwd > 6) goal += Math.atan2(Math.sin(mv - me.yaw), Math.cos(mv - me.yaw)) * 0.45;
+  camYaw += Math.atan2(Math.sin(goal - camYaw), Math.cos(goal - camYaw)) * (1 - Math.exp(-dt * 5.5));
+  const th = yawToW(camYaw), d = (5.6 + sp * 0.03) * big, fx_ = Math.sin(th), fz = Math.cos(th); tmp.set(p.x - fx_ * d, p.y + 2.15 * big + 0.25, p.z - fz * d);
+  if (camP.lengthSq() === 0) { camP.copy(tmp); camL.set(p.x, p.y + 1, p.z); }
+  camP.x = tmp.x; camP.z = tmp.z; camP.y += (tmp.y - camP.y) * (1 - Math.exp(-dt * 9)); const g = height(camP.x + 900, 650 - camP.z, me.timeline) - 1490 + 1.0; if (camP.y < g) camP.y = g;
+  camL.y += (p.y + 1.15 * big - camL.y) * (1 - Math.exp(-dt * 14)); cam.position.copy(camP); cam.lookAt(p.x + fx_ * 5, camL.y + 0.1, p.z + fz * 5);
+  shake *= Math.exp(-dt * 4.5); const sh = shake * 0.16 + (me.grounded ? sp * 0.00022 * me.edge.rough[me.timeline] : 0); cam.position.x += (Math.random() - 0.5) * sh; cam.position.y += (Math.random() - 0.5) * sh; cam.rotation.z += (Math.random() - 0.5) * sh * 0.1 - me.yawRate * sp * 0.0006;
+  cam.fov = (innerHeight > innerWidth ? 78 : 60) + Math.min(14, sp * 0.3); cam.updateProjectionMatrix();
+}
+
+let last = 0, slow = 0, fast = 0;
+function adapt(ms: number) { // resolutie zakt als het toestel het niet bijhoudt
+  if (document.hidden || ms > 250) return; if (ms > 24) { slow++; fast = 0; } else { fast++; slow = Math.max(0, slow - 0.4); }
+  if (slow > 45 && pr > 0.6) { pr = Math.max(0.6, pr * 0.85); slow = 0; size(); }
+}
+const DT = 1 / 60;
+function frame(now: number) {
+  requestAnimationFrame(frame); const raw = now - last; last = now; const dt = Math.min(0.1, raw / 1000);
+  if (paused) return; adapt(raw); tick(dt); if (composer) composer.render(); else renderer.render(scene, cam);
+}
+function tick(dt: number) {
+  const inp = ctl.read(dt);
+  if (mode !== 'menu') {
+    if (mode === 'count') { const b = Math.ceil(countT); countT -= dt; const n = Math.ceil(countT); if (n !== b && n <= 3) sound.beep(n <= 0); hud.count(n > 0 && n <= 3 ? String(n) : ''); if (countT <= 0) { mode = 'race'; sim.started = true; hud.count('Rijden'); setTimeout(() => hud.count(''), 900); } }
+    acc += dt; while (acc >= DT) { acc -= DT; if (!me.finished && !auto) me.input = { ...inp }; sim.step(DT); fleet.store(sim.cars); if (sim.events.length) events(sim.events); }
+    if (mode === 'done') { resT += dt; if (resT > 1) { resT = 0; const f = document.activeElement?.id; results(); if (f) $(f)?.focus(); } }
+  }
+  world.syncSections(sim.sections, dt); fleet.update(sim.cars, acc / DT, dt, shown, me, world); if (mode === 'menu') fleet.views.forEach((v, i) => (v.root.visible = sim.cars[i] === me)); camera(dt); fx.update(sim.cars, shown, dt, cam.position); world.update(cam.position, shown, dt);
+  // Schaduwbeeld volgt de speler in vaste stappen, anders trillen de randen.
+  const l = LOOK[shown], st = (R * 2) / Q.shadow * 8; toW(me.x + Math.cos(camYaw) * R * 0.55, me.y + Math.sin(camYaw) * R * 0.55, me.z, tmp2); tmp2.set(Math.round(tmp2.x / st) * st, Math.round(tmp2.y / st) * st, Math.round(tmp2.z / st) * st); sun.target.position.copy(tmp2); sun.position.copy(tmp2).addScaledVector(l.sun, 210);
+  if (flash > 0) { flash = Math.max(0, flash - dt * 1.7); $('flash').style.opacity = String(flash * flash); }
+  if (mode === 'race' || mode === 'count') hud.update(sim, me, dt); sound.engine(me, mode === 'race' || mode === 'count');
+}
+
+let auto = false;
+async function boot() {
+  size(); const bar = $('load').querySelector('i') as HTMLElement;
+  try { await Promise.all([world.load(renderer, (f) => (bar.style.width = `${f * 90}%`)), fleet.load()]); }
+  catch (e) { console.error(e); $('loadt').textContent = 'Laden mislukt. Controleer je verbinding en vernieuw de pagina.'; return; }
+  setup(); menu(); camera(0); world.sides.forEach((s) => (s.visible = true)); look(0); await renderer.compileAsync(scene, cam); world.update(cam.position, 0, 0);
+  bar.style.width = '100%'; $('load').style.opacity = '0'; setTimeout(() => $('load').remove(), 500);
+  if (import.meta.env.DEV) debug(); last = performance.now(); if (!new URLSearchParams(location.search).has('hold')) requestAnimationFrame(frame);
+}
+/** Alleen in ontwikkeling: speler op een station zetten en stap voor stap tekenen. */
+function debug() {
+  Object.assign(window, { rift: {
+    begin, get sim() { return sim; }, get me() { return me; }, set auto(v: boolean) { auto = v; me.bot = v; }, info: () => renderer.info.render,
+    at(st: number, t: Timeline, v = 25) { const i = Math.round((st / road.to) * (road.n - 1)); mode = 'race'; sim.started = true; me.timeline = t; me.x = road.x[i]; me.y = road.y[i]; me.z = height(me.x, me.y, t); me.yaw = Math.atan2(road.ty[i], road.tx[i]); me.vx = road.tx[i] * v; me.vy = road.ty[i] * v; me.progress += st - me.station; me.station = me.prevStation = st; look(t); camYaw = me.yaw; camP.set(0, 0, 0); me.lastPortal = sim.time; },
+    run(sec: number) { for (let k = 0; k < sec * 30; k++) tick(1 / 30); if (composer) composer.render(); else renderer.render(scene, cam); },
+  } });
+}
+void boot();

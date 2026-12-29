@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0d1114"><meta name="mobile-web-app-capable" content="yes">
+<title>RIFTLINE: Dual Peaks</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23121619'/%3E%3Cpath d='M5 25 13 8l4 8 3-5 7 14' fill='none' stroke='%23e8772e' stroke-width='3'/%3E%3C/svg%3E">
+</head>
+<body>
+<canvas id="gl"></canvas><div id="flash"></div>
+<div id="hud" hidden>
+  <div class="tl"><div id="pos"></div><div id="lap"></div></div>
+  <div class="tc"><div id="line"></div><div id="hint"></div></div>
+  <div class="tr"><canvas id="map" width="300" height="225"></canvas><button id="pause" aria-label="Pauze"><i></i><i></i></button></div>
+  <div id="msg" aria-live="polite"></div><div id="count"></div>
+  <div class="br"><b id="spd">0</b><span>km/u</span><div id="dmg"><i></i></div></div>
+</div>
+<div id="touch" hidden>
+  <div class="l"><button data-k="left" aria-label="Links">&#9664;</button><button data-k="right" aria-label="Rechts">&#9654;</button></div>
+  <div class="m"><button data-k="recover">Herstel</button></div>
+  <div class="r"><button data-k="hand">Hand&shy;rem</button><button data-k="brake">Rem</button><button data-k="gas" class="gas">Gas</button></div>
+</div>
+<div id="ui"></div>
+<div id="load"><h1>RIFTLINE</h1><p id="loadt">Landschap laden</p><div><i></i></div></div>
+<div id="turn">Draai je telefoon een kwartslag</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
