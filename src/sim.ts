@@ -2,7 +2,7 @@ import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, TRACK, WALL, edgeById, main, neare
 import { WN, height, wallDist } from './terrain';
 import { Body, collideBodies, steerLimit, type Chassis } from './body';
 import { solidsNear } from './scatter';
-import { anchorDamage, canPass, createSections, isLittered, isOpen, stepSections, type Racer, type Section, type SectionEvent } from './sections';
+import { anchorDamage, canPass, createSections, hurt, isLittered, isOpen, stepSections, type Racer, type Section, type SectionEvent } from './sections';
 
 export type ClassId = 'buggy' | 'rally' | 'truck';
 export interface Spec {
@@ -126,7 +126,7 @@ export class Sim {
     const b = c.body, s = c.spec, t = c.timeline; b.ghost = c.ghost; if (c.ghost > 0) c.ghost -= dt;
     // Rem vasthouden tot het startsein.
     if (!this.started) { b.v[0] *= 0.9; b.v[2] *= 0.9; }
-    const worn = c.edge.config === 'A' && isLittered(c.edge, this.sections) ? TRACK.side[c.edge.id].worn : undefined, rough = worn ?? roughAt(c.edge, c.station, t), soft = Math.min(s.top, s.roughMax / Math.max(0.6, rough) + 6);
+    const worn = c.edge.config === 'A' && isLittered(c.edge, this.sections, t) ? TRACK.side[c.edge.id].worn : undefined, rough = worn ?? roughAt(c.edge, c.station, t), soft = Math.min(s.top, s.roughMax / Math.max(0.6, rough) + 6);
     b.step(dt / 2, c.input, t, rough, soft); b.step(dt / 2, c.input, t, rough, soft); this.sync(c);
   }
   /** Lichaam naar de baancoördinaten waar bots, telling en netwerk mee werken. */
@@ -203,12 +203,13 @@ export class Sim {
     for (const c of cs) {
       if (c.ghost > 0 || c.remote) continue;
       for (const s of this.sections) {
+        if (s.t !== c.timeline) continue;
         // Anker: 10 m naast de hartlijn, alleen bewust te raken. Een klap ertegen kost schade, nooit de wagen.
         if (s.integrity > 0) this.solid(c, s.ax, s.ay, 1.3, 1e9, (v) => {
           const key = `${s.id}:${c.lap}`;
-          if (v >= 12 && !c.hits[key]) { c.hits[key] = 1; const dmg = anchorDamage(c.spec.anchorHit, v); s.integrity = Math.max(0, s.integrity - dmg); this.events.push({ type: 'anchorHit', car: c, section: s, dmg }); }
+          if (v >= 12 && !c.hits[key]) { c.hits[key] = 1; const dmg = anchorDamage(c.spec.anchorHit, v); hurt(this.sections, s, dmg); this.events.push({ type: 'anchorHit', car: c, section: s, dmg }); }
         });
-        for (const e of [s.X, s.Y]) if (!isOpen(e, this.sections)) for (const b of blockers(e)) this.solid(c, b[0], b[1], b[2], 19);
+        for (const e of [s.X, s.Y]) if (!isOpen(e, this.sections, c.timeline)) for (const b of blockers(e)) this.solid(c, b[0], b[1], b[2], 19);
       }
       if (TRACK.city) this.walls(c);
       if (c.dist > 4 || TRACK.city) solidsNear(c.x, c.y, (p) => { if (p.t !== undefined && p.t !== c.timeline) return; if (TRACK.city || c.z < p.z + 3) this.solid(c, p.x, p.y, p.r, p.r < 0.7 ? 19 : 17); });
@@ -236,7 +237,7 @@ export class Sim {
   private ahead(c: Car, m: number): { e: Edge; i: number } {
     // Een gekozen route blijft de leidraad, ook als een andere weg er even dichter bij ligt.
     let e = main, i = 0; const on = (q: Edge) => c.station >= q.from - 1 && c.station < q.to;
-    if (c.route && on(c.route)) e = c.route; else if (!c.route && c.edge.kind !== 'main' && this.mainDist(c) > 11 && canPass(c.edge, this.sections)) e = c.edge;
+    if (c.route && on(c.route)) e = c.route; else if (!c.route && c.edge.kind !== 'main' && this.mainDist(c) > 11 && canPass(c.edge, this.sections, c.timeline)) e = c.edge;
     i = clamp(Math.round(((c.station - e.from) / (e.to - e.from)) * (e.n - 1)), 0, e.n - 1);
     let left = m;
     for (let g = 0; g < 5; g++) {
@@ -263,7 +264,7 @@ export class Sim {
     if (cands[0].kind === 'portal') { if (this.rnd() < TRACK.portalBots) c.route = cands[0]; return; }
     const open = cands.filter((e) => isOpen(e, this.sections, c.timeline));
     const pick = open[0], cl = c.spec.id === 'buggy' ? 0 : c.spec.id === 'rally' ? 1 : 2; if (pick && this.rnd() < TRACK.side[pick.id].bots[cl]) { c.route = pick; return; }
-    const rest = cands.find((e) => e !== pick && isLittered(e, this.sections) && canPass(e, this.sections, c.timeline)); if (rest && this.rnd() < TRACK.side[rest.id].bots[cl] * 0.4) c.route = rest;
+    const rest = cands.find((e) => e !== pick && isLittered(e, this.sections, c.timeline) && canPass(e, this.sections, c.timeline)); if (rest && this.rnd() < TRACK.side[rest.id].bots[cl] * 0.4) c.route = rest;
   }
 
   private drive(c: Car, dt: number) {
@@ -284,12 +285,12 @@ export class Sim {
     const a = this.ahead(c, 5 + v * 0.36), e = a.e;
     const hw = wAt(e, a.i, t) / 2 - c.spec.halfW - 0.9, free = c.laneNow * Math.max(0, hw) * 0.8;
     // Pilaren of containers in het midden: kies links of rechts.
-    const dodge = e.section && isLittered(e, this.sections) ? gapAt(e, a.i) : null;
+    const dodge = e.section && isLittered(e, this.sections, c.timeline) ? gapAt(e, a.i) : null;
     const mid = e === main && !c.route && TRACK.median.some(([p, q, k]) => c.station > p - 60 && c.station < q + 12 && (k === 2 || k === t)), o = mid ? (c.lane < 0 ? -1 : 1) * Math.max(Math.min(4.6 + c.spec.halfW * 0.6, hw), Math.abs(free)) : dodge ?? free;
     let tx = e.x[a.i] - e.ty[a.i] * o, ty = e.y[a.i] + e.tx[a.i] * o;
     // Soms ramt een bot bewust een steun, vooral de truck. Dat verandert de route van de volgende ronde.
-    const s = c.lap < this.laps && c.edge === main ? this.sections.find((q) => q.integrity > 0 && Math.abs(q.ax - c.x) < 75 && Math.abs(q.ay - c.y) < 75 && (q.ax - c.x) * Math.cos(c.yaw) + (q.ay - c.y) * Math.sin(c.yaw) > 4) : undefined;
-    if (s && Math.abs(c.ram) !== c.lap) c.ram = this.rnd() < (c.spec.id === 'truck' ? 0.4 : 0.12) * (this.sections.length > 1 ? 1 : 2.1) ? c.lap : -c.lap;
+    const s = c.lap < this.laps && c.edge === main ? this.sections.find((q) => q.t === t && q.integrity > 0 && Math.abs(q.ax - c.x) < 75 && Math.abs(q.ay - c.y) < 75 && (q.ax - c.x) * Math.cos(c.yaw) + (q.ay - c.y) * Math.sin(c.yaw) > 4) : undefined;
+    if (s && Math.abs(c.ram) !== c.lap) c.ram = this.rnd() < (c.spec.id === 'truck' ? 0.4 : 0.12) * (TRACK.sections.length > 1 ? 1 : 2.1) ? c.lap : -c.lap;
     if (s && c.ram === c.lap && !c.hits[`${s.id}:${c.lap}`]) { tx = s.ax; ty = s.ay; }
     let da = Math.atan2(ty - c.y, tx - c.x) - c.yaw; da = Math.atan2(Math.sin(da), Math.cos(da));
     const ch = c.spec.chassis, lx = Math.sin(da), D = Math.hypot(tx - c.x, ty - c.y) || 1, des = Math.atan2(2 * lx * (ch.hf + ch.hr), D) * 1.35; // lijn naar het mikpunt

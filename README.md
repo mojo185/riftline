@@ -1,6 +1,6 @@
 # RIFTLINE
 
-Offroad racegame in de browser. Twee banen (Dual Peaks en Neon Divide), elk in twee tijdlijnen: Present en Future. Portals brengen je naar de andere tijdlijn. Wat je deze ronde breekt, verandert de route van de volgende ronde.
+Offroad racegame in de browser. Twee banen (Dual Peaks en Neon Divide), elk in twee tijdlijnen: Present en Future. Portals brengen je naar de andere tijdlijn. Elk breekbaar bouwwerk staat in beide tijden. Wat in het heden breekt, is ook in de toekomst stuk; wat in de toekomst breekt, laat het heden heel. De route verandert in de volgende ronde.
 
 Speel op https://mojo185.github.io/riftline/
 

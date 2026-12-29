@@ -144,8 +144,9 @@ function events(evs: SimEvent[]) {
   for (const e of evs) {
     if (e.type === 'section') {
       net?.sendEvent(e.ev);
-      const s = e.ev.section, n = s.label[me.timeline], k = e.ev.type;
-      if (k === 'broken') { hud.msg(`${n} gebroken. De route verandert volgende ronde.`, 4.5); sound.break_(); }
+      const s = e.ev.section, n = s.label, k = e.ev.type; if (s.t !== me.timeline) continue;
+      const late = s.t === 1 && sim.sections.some((q) => q.id === s.id && q.t === 0 && q.integrity <= 0);
+      if (k === 'broken') { hud.msg(late ? `${n} is in het heden gebroken, dus ook hier. De route verandert volgende ronde.` : s.t ? `${n} gebroken. In de toekomst verandert de route volgende ronde.` : `${n} gebroken, ook in de toekomst. De route verandert volgende ronde.`, 4.5); sound.break_(); }
       if (k === 'expired') { hud.msg(`${n} gebroken, maar de race eindigt voor het gevolg.`, 4); sound.break_(); }
       if (k === 'armed') hud.msg(`${n}: de tijdlijn schuift zodra de sectie leeg is.`);
       if (k === 'transition') { sound.break_(); hud.msg('De route verschuift.'); }
@@ -157,7 +158,7 @@ function events(evs: SimEvent[]) {
     if (e.type === 'wreck') { sound.break_(); sound.crash(16); shake = 1; hud.msg(me.body.heat >= 1 ? 'Motor oververhit' : 'Total loss', 2); }
     if (e.type === 'crash') { sound.crash(e.power); shake = Math.max(shake, Math.min(0.9, e.power * 0.05)); }
     if (e.type === 'land') { sound.land(e.power); shake = Math.max(shake, Math.min(0.8, e.power * 0.055)); }
-    if (e.type === 'anchorHit') { sound.crash(14); shake = 0.9; net?.sendHit(e.section, e.dmg); if (e.section.integrity > 0) hud.msg(`${e.section.label[me.timeline]} beschadigd: nog ${Math.round(e.section.integrity)}%`); }
+    if (e.type === 'anchorHit') { sound.crash(14); shake = 0.9; net?.sendHit(e.section, e.dmg); if (e.section.integrity > 0) hud.msg(`${e.section.label} beschadigd: nog ${Math.round(e.section.integrity)}%`); }
     if (e.type === 'lap' && me.lap <= sim.laps) hud.msg(me.lap === sim.laps ? `Laatste ronde. ${fmt(e.time)}` : `Ronde ${me.lap}. ${fmt(e.time)}`);
     if (e.type === 'recover') { camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); }
     if (e.type === 'finish') { mode = 'done'; $('hud').hidden = true; $('touch').hidden = true; resT = 0; results(); }

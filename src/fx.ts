@@ -46,7 +46,7 @@ export class Fx {
   rate = 1;
   handle(evs: SimEvent[], tl: Timeline, cars: Car[], fleet: Fleet) {
     for (const e of evs) {
-      if (e.type === 'section') { const s = e.ev.section; if (e.ev.type === 'broken' || e.ev.type === 'expired') this.burst(s.ax, s.ay, s.az + 2, 40, 3.5, tl); if (e.ev.type === 'transition') { const i = Math.round(s.X.n * 0.25); this.burst(s.X.x[i], s.X.y[i], height(s.X.x[i], s.X.y[i], tl) + 3, 60, 6, tl); } continue; }
+      if (e.type === 'section') { const s = e.ev.section; if (s.t !== tl) continue; if (e.ev.type === 'broken' || e.ev.type === 'expired') this.burst(s.ax, s.ay, s.az + 2, 40, 3.5, tl); if (e.ev.type === 'transition') { const i = Math.round(s.X.n * 0.25); this.burst(s.X.x[i], s.X.y[i], height(s.X.x[i], s.X.y[i], tl) + 3, 60, 6, tl); } continue; }
       const c = e.car, id = cars.indexOf(c);
       if (e.type === 'crash' && e.hit) fleet.dent(id, e.hit); if (e.type === 'recover') fleet.repair(id);
       if (e.type === 'wreck') fleet.wreck(id, c, Math.round(9 * this.rate));

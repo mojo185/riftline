@@ -29,7 +29,7 @@ export class World {
   protected chunks: { mesh: [THREE.Mesh, THREE.Mesh]; c: THREE.Vector3; geo: [THREE.BufferGeometry[], THREE.BufferGeometry[]] }[] = [];
   protected forests: { m: THREE.InstancedMesh; c: THREE.Vector3 }[] = [];
   protected barriers = new Map<string, THREE.Group>();
-  protected anchors = new Map<string, { root: [THREE.Group, THREE.Group]; lines: THREE.Mesh[] }>();
+  protected anchors = new Map<string, { root: THREE.Group; lines: THREE.Mesh[] }>();
   sky: [THREE.Texture, THREE.Texture] = [null!, null!];
   env: [THREE.Texture, THREE.Texture] = [null!, null!];
   protected rocks: THREE.Mesh[] = [];
@@ -352,10 +352,10 @@ export class World {
   /** Ankers en puin voor de drie secties. */
   buildSections(secs: Section[]) {
     for (const [, g] of this.barriers) g.removeFromParent(); this.barriers.clear();
-    for (const [, a] of this.anchors) { a.root.forEach((r) => r.removeFromParent()); a.lines.forEach((l) => l.removeFromParent()); } this.anchors.clear();
+    for (const [, a] of this.anchors) { a.root.removeFromParent(); a.lines.forEach((l) => l.removeFromParent()); } this.anchors.clear();
     const e = new THREE.Euler();
     for (const s of secs) {
-      for (const ed of [s.X, s.Y]) for (const t of [0, 1] as Timeline[]) {
+      const t = s.t; for (const ed of [s.X, s.Y]) {
         if (ed.only !== undefined && ed.only !== t) continue; const g = new THREE.Group();
         blockers(ed).forEach((b, k) => { const f = b[2] / 1.5, z = height(b[0], b[1], t);
           for (let n = 0; n < 2; n++) { const r = this.rubble(k, n); r.scale.multiplyScalar(f); toW(b[0] + n * 0.7 * f, b[1] - n * 0.8 * f, z - 0.2 + n * 0.7 * f, r.position); r.setRotationFromEuler(e.set(k * 1.3, k * 2.1 + n, n)); r.castShadow = r.receiveShadow = true; g.add(r); }
@@ -364,27 +364,28 @@ export class World {
         if (ed === s.X && TRACK.side[ed.id].worn) for (let i = 8; i < ed.n - 8; i += 3) { const o = Math.sin(i * 12.9) * ed.wP[i] * 0.42, x = ed.x[i] - ed.ty[i] * o, y = ed.y[i] + ed.tx[i] * o, p = this.box(0.35, 0.07, 2.2, t ? this.steel : this.wood); toW(x, y, height(x, y, t) + 0.06, p.position); p.rotation.set(Math.sin(i * 3.1) * 0.05, yawToW(Math.atan2(ed.ty[i], ed.tx[i])) + 1.57 + Math.sin(i * 7.7) * 0.6, 0); g.add(p); if (i % 12 === 8) for (const q of [-1, 1]) { const w = (q * ed.wP[i]) / 2, u = ed.x[i] - ed.ty[i] * w, v = ed.y[i] + ed.tx[i] * w, l = this.box(0.12, 1.1, 0.12, this.amber); toW(u, v, height(u, v, t) + 0.5, l.position); g.add(l); } }
         this.sides[t].add(g); this.barriers.set(ed.id + t, g);
       }
-      const root = [0, 1].map((t) => {
-        const g = new THREE.Group(); toW(s.ax, s.ay, height(s.ax, s.ay, t as Timeline), g.position);
-        const m = t ? this.steel : s.id === 'S10' ? this.rust : this.wood, h = s.id === 'S10' ? 11 : 7.5, body = new THREE.Group(); body.name = 'body'; g.add(body);
+      // Hetzelfde bouwwerk in beide tijden; in de toekomst oud, verstevigd en verlicht
+      const root = (() => {
+        const g = new THREE.Group(); toW(s.ax, s.ay, height(s.ax, s.ay, t), g.position);
+        const m = s.id === 'S10' ? this.rust : this.wood, h = s.id === 'S10' ? 11 : 7.5, body = new THREE.Group(); body.name = 'body'; g.add(body);
         for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) { const p = this.box(0.32, h, 0.32, m); p.position.set(x, h / 2 - 0.4, z); body.add(p); } for (let q = 1.4; q < h; q += 1.9) { const b = this.box(1.6, 0.2, 1.6, m); b.position.y = q; body.add(b); const d = this.box(0.14, 2.2, 0.14, m); d.position.set(0.62, q + 0.9, 0); d.rotation.x = 0.7; body.add(d); }
         const cap = this.box(2.6, 0.6, 2.6, t ? this.steel : this.conc); cap.position.y = h - 0.4; body.add(cap); const ft = this.box(2.4, 0.9, 2.4, this.conc); ft.position.y = 0.05; g.add(ft);
-        const cl = this.box(1.75, 0.5, 1.75, new THREE.MeshStandardMaterial({ color: 0xb08a2e, roughness: 0.45, metalness: 0.7 })); cl.position.y = 1.0; cl.name = 'clamp'; body.add(cl); if (t) { const l = this.box(0.1, h - 2, 1.32, this.cyan); l.position.y = h / 2; body.add(l); }
+        const cl = this.box(1.75, 0.5, 1.75, new THREE.MeshStandardMaterial({ color: 0xb08a2e, roughness: 0.45, metalness: 0.7 })); cl.position.y = 1.0; cl.name = 'clamp'; body.add(cl); if (t) { for (let q = 2.3; q < h; q += 1.9) { const j = this.box(1.72, 0.42, 1.72, this.steel); j.position.y = q; body.add(j); } const l = this.box(0.1, h - 2, 1.32, this.cyan); l.position.y = h / 2; body.add(l); }
         this.sides[t].add(g); return g;
-      }) as [THREE.Group, THREE.Group];
+      })();
       // Riftlijnen tussen de gebroken steun en de zijroute die gaat verdwijnen
-      const mid = Math.round(s.X.n * 0.3), a = toW(s.ax, s.ay, s.az + 3), b = toW(s.X.x[mid], s.X.y[mid], zAt(s.X, mid, 0) + 3), lines: THREE.Mesh[] = [];
-      for (let k = 0; k < 3; k++) { const c = a.clone().lerp(b, 0.5); c.y += 6 + k * 3; c.x += (k - 1) * 5; const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, c, b), 30, 0.07, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.8, 2.4), transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); m.visible = false; this.group.add(m); lines.push(m); }
-      this.anchors.set(s.id, { root, lines });
+      const mid = Math.round(s.X.n * 0.3), a = toW(s.ax, s.ay, s.az + 3), b = toW(s.X.x[mid], s.X.y[mid], zAt(s.X, mid, t) + 3), lines: THREE.Mesh[] = [];
+      for (let k = 0; k < 3; k++) { const c = a.clone().lerp(b, 0.5); c.y += 6 + k * 3; c.x += (k - 1) * 5; const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, c, b), 30, 0.07, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.8, 2.4), transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); m.visible = false; this.sides[t].add(m); lines.push(m); }
+      this.anchors.set(s.id + t, { root, lines });
     }
     this.syncSections(secs, 0);
   }
   syncSections(secs: Section[], dt: number) {
     for (const s of secs) {
       const mv = s.state === 'EFFECT_TRANSITION' ? Math.min(1, s.timer / 3.5) : 1;
-      for (const ed of [s.X, s.Y]) for (const t of [0, 1]) { const g = this.barriers.get(ed.id + t); if (!g) continue; const shut = !isOpen(ed, secs); g.visible = shut; g.position.y = shut && s.state === 'EFFECT_TRANSITION' && ed === s.X ? (1 - mv) * 14 : 0; }
-      const a = this.anchors.get(s.id)!, broken = s.integrity <= 0;
-      for (const r of a.root) { const b = r.getObjectByName('body')!; b.rotation.x += ((broken ? 1.18 : (100 - s.integrity) * 0.0012) - b.rotation.x) * Math.min(1, dt * 1.8 + (dt ? 0 : 1)); }
+      for (const ed of [s.X, s.Y]) { const g = this.barriers.get(ed.id + s.t); if (!g) continue; const shut = !isOpen(ed, secs, s.t); g.visible = shut; g.position.y = shut && s.state === 'EFFECT_TRANSITION' && ed === s.X ? (1 - mv) * 14 : 0; }
+      const a = this.anchors.get(s.id + s.t)!, broken = s.integrity <= 0;
+      { const b = a.root.getObjectByName('body')!; b.rotation.x += ((broken ? 1.18 : (100 - s.integrity) * 0.0012) - b.rotation.x) * Math.min(1, dt * 1.8 + (dt ? 0 : 1)); }
       const on = s.state === 'DESTRUCTION_PENDING' || s.state === 'EFFECT_ARMED';
       a.lines.forEach((l, k) => { l.visible = on; (l.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.4 * Math.abs(Math.sin(this.uni.uTime.value * (s.state === 'EFFECT_ARMED' ? 14 : 3) + k * 2)); });
     }

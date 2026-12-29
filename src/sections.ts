@@ -7,7 +7,7 @@ export type SState = 'INTACT' | 'DESTRUCTION_PENDING' | 'EFFECT_ARMED' | 'EFFECT
 export interface Racer { station: number; prevStation: number; lap: number; recovering?: boolean }
 
 export interface Section {
-  id: SectionId; anchor: string; label: [string, string];
+  id: SectionId; /** Elke tijd heeft haar eigen stand van hetzelfde bouwwerk. */ t: Timeline; anchor: string; label: string;
   AL: number; LV: number; DL: number; MG: number;
   ax: number; ay: number; az: number;
   X: Edge; Y: Edge;
@@ -16,10 +16,15 @@ export interface Section {
 }
 export type SectionEvent = { section: Section; type: 'broken' | 'expired' | 'armed' | 'transition' | 'applied' | 'postponed' };
 
-export const createSections = (): Section[] => TRACK.sections.map((d) => ({
-  id: d.id, anchor: d.anchor, label: d.label, AL: d.AL, LV: d.LV, DL: d.DL, MG: d.MG, ax: d.x, ay: d.y, az: height(d.x, d.y, 0), X: edgeById.get(d.X)!, Y: edgeById.get(d.Y)!,
+export const createSections = (): Section[] => TRACK.sections.flatMap((d) => ([0, 1] as Timeline[]).map((t): Section => ({
+  id: d.id, t, anchor: d.anchor, label: d.label, AL: d.AL, LV: d.LV, DL: d.DL, MG: d.MG, ax: d.x, ay: d.y, az: height(d.x, d.y, t), X: edgeById.get(d.X)!, Y: edgeById.get(d.Y)!,
   state: 'INTACT', config: 'A', integrity: 100, highestLapAL: 0, targetLap: 0, activeLap: 0, timer: 0,
-}));
+})));
+
+/** Schade werkt door naar de latere tijd: wat in het heden breekt, is ook in de toekomst stuk. Andersom niet. */
+export function hurt(sections: Section[], s: Section, dmg: number) {
+  for (const q of sections) if (q.id === s.id && q.t >= s.t) q.integrity = Math.max(0, q.integrity - dmg);
+}
 
 export const TRANSITION = 4; // 0,25 s voorsprong + 3,75 s beweging
 
@@ -55,17 +60,17 @@ export function stepSections(sections: Section[], racers: Racer[], laps: number,
 }
 
 /** Vrij van puin. Tijdens de overgang geldt dat voor X noch Y. */
-export function isOpen(e: Edge, sections: Section[], t?: Timeline) {
-  if (t !== undefined && e.only !== undefined && e.only !== t) return false;
+export function isOpen(e: Edge, sections: Section[], t: Timeline) {
+  if (e.only !== undefined && e.only !== t) return false;
   if (!e.section) return true;
-  const s = sections.find((q) => q.id === e.section)!;
+  const s = sections.find((q) => q.id === e.section && q.t === t)!;
   return s.state !== 'EFFECT_TRANSITION' && s.config === e.config;
 }
 
 /** Een route die door destructie haar voordeel verliest blijft altijd berijdbaar, met obstakels om te ontwijken.
  *  Alleen een route die nog niet is vrijgekomen is echt dicht. */
-export const isLittered = (e: Edge, sections: Section[]) => e.config === 'A' && !!e.section && !isOpen(e, sections);
-export const canPass = (e: Edge, sections: Section[], t?: Timeline) => isOpen(e, sections, t) || (isLittered(e, sections) && (t === undefined || e.only === undefined || e.only === t));
+export const isLittered = (e: Edge, sections: Section[], t: Timeline) => e.config === 'A' && !!e.section && (e.only === undefined || e.only === t) && !isOpen(e, sections, t);
+export const canPass = (e: Edge, sections: Section[], t: Timeline) => isOpen(e, sections, t) || isLittered(e, sections, t);
 
 /** Schade aan een anker volgens 7.3. speed = snelheid loodrecht op het anker. */
 export function anchorDamage(base: number, speed: number) {

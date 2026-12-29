@@ -53,7 +53,7 @@ export const NEON: TrackDef = {
     { id: 'PT2', from: S.N2 + 55, to: S.N2 + 195, at: S.N2 + 125, off: 18 },
     { id: 'PT3', from: S.N7 + 60, to: S.N7 + 200, at: S.N7 + 130, off: 18 },
   ],
-  sections: [{ id: 'S5', anchor: 'A5', label: ['Werfsteun', 'Brugpyloon'], AL: S.N2 + 150, LV: S.N2 + 230, DL: S.N4, MG: S.N5, ...spot(S.N4 - 45, 9.7), X: 'X5', Y: 'Y5' }],
+  sections: [{ id: 'S5', anchor: 'A5', label: 'Werfsteun', AL: S.N2 + 150, LV: S.N2 + 230, DL: S.N4, MG: S.N5, ...spot(S.N4 - 45, 9.7), X: 'X5', Y: 'Y5' }],
   jumps: [
     { edge: 'M', at: S.d1 + 45, run: 16, h: 1.3, only: 0 }, { edge: 'M', at: S.d2 + 50, run: 14, h: 1.0, only: 0 }, { edge: 'M', at: S.f2 + 20, run: 16, h: 1.2, only: 0 },
     { edge: 'M', at: S.d2 + 10, run: 26, h: 2.0, only: 1 }, { edge: 'M', at: S.f2 + 55, run: 26, h: 1.9, only: 1 }, { edge: 'F7', at: S.N8 + (S.N9 - S.N8) * 0.62, run: 24, h: 2.2, only: 1 },

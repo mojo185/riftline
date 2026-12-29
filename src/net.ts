@@ -1,6 +1,6 @@
 import { joinRoom } from '@trystero-p2p/nostr';
 import { DEFS, EDGES, main, type TrackId } from './track';
-import type { Section, SectionEvent, SState } from './sections';
+import { hurt, type Section, type SectionEvent, type SState } from './sections';
 import type { Car, ClassId, Sim, Slot } from './sim';
 
 /**
@@ -33,7 +33,7 @@ export class Net {
   private room; private hi; private lobby; private start; private car; private world; private hit; private ev; private slots: string[] = []; private sim: Sim | null = null; private t = 0; private closed = false; private timers: number[] = [];
 
   constructor(public code: string, public creator: boolean, private me: { name: string; cls: ClassId }) {
-    this.room = joinRoom({ appId: 'riftline-4', password: `rl4-${code}`, identity: 'none', maxUsers: MAX, relayConfig: { urls: RELAYS } }, code);
+    this.room = joinRoom({ appId: 'riftline-5', password: `rl5-${code}`, identity: 'none', maxUsers: MAX, relayConfig: { urls: RELAYS } }, code);
     this.hi = this.room.makeAction<Raw>('hi'); this.lobby = this.room.makeAction<Raw>('lobby'); this.start = this.room.makeAction<Raw>('start');
     this.car = this.room.makeAction<Raw>('car'); this.world = this.room.makeAction<Raw>('world'); this.hit = this.room.makeAction<Raw>('hit'); this.ev = this.room.makeAction<Raw>('ev');
     void this.room.getSelf().then((s) => { this.id = s.peerId; this.ready = true; if (creator) this.hostId = this.id; this.members.set(this.id, { id: this.id, ...me }); this.onLobby(); });
@@ -54,7 +54,7 @@ export class Net {
       s.sections.forEach((q, k) => { const o = 1 + k * 5; q.state = STATES[num(d[o])] ?? q.state; q.config = d[o + 1] === 1 ? 'B' : 'A'; q.integrity = Math.max(0, num(d[o + 2], 100)); q.targetLap = num(d[o + 3]); q.timer = num(d[o + 4]); });
       for (let o = 1 + s.sections.length * 5; o + CARLEN < d.length; o += CARLEN + 1) { const i = num(d[o]); if (this.slots[i] === '') this.apply(i, d.slice(o + 1, o + 1 + CARLEN)); }
     });
-    this.hit.onMessage((d, { peerId }) => { const s = this.sim; if (!s || !this.isHost || !Array.isArray(d) || !this.slots.includes(peerId)) return; const q = s.sections[num(d[0])]; if (q) q.integrity = Math.max(0, q.integrity - Math.max(0, num(d[1], 70))); });
+    this.hit.onMessage((d, { peerId }) => { const s = this.sim; if (!s || !this.isHost || !Array.isArray(d) || !this.slots.includes(peerId)) return; const q = s.sections[num(d[0])]; if (q) hurt(s.sections, q, Math.max(0, num(d[1], 70))); });
     this.ev.onMessage((d, { peerId }) => { const q = this.sim?.sections[num(d[0])], type = EVS[num(d[1])]; if (peerId === this.hostId && q && type) this.onSection({ section: q, type }); });
     if (!creator) this.timers.push(window.setTimeout(() => { if (!this.hostId) this.onError('missing'); }, 25000));
   }

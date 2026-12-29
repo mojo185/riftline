@@ -77,9 +77,9 @@ export const DUAL: TrackDef = {
   side: Object.fromEntries(Object.entries(SIDE).map(([k, s]) => [k, { ...s, ...META[k] }])),
   portals: [{ id: 'PT1', from: 485, to: 625, at: 555, off: 15 }, { id: 'PT2', from: 1219, to: 1347, at: 1283, off: 12 }, { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 }],
   sections: [
-    { id: 'S4', anchor: 'A4', label: ['Schraagbrug', 'Magneetpyloon'], AL: 1580, LV: 1606, DL: 1829, MG: 2095, x: 817.9, y: 241.9, X: 'X4', Y: 'Y4' },
-    { id: 'S6', anchor: 'A6', label: ['Mijnsteun M-05', 'Stabilisator M-05'], AL: 1760, LV: 1829, DL: 2166, MG: 2629, x: 1126.2, y: 223.9, X: 'X6', Y: 'Y6' },
-    { id: 'S10', anchor: 'A10', label: ['Hijstoren', 'Debietregelaar'], AL: 3195, LV: 3243, DL: 3511, MG: 3852, x: 1122.8, y: 1014.8, X: 'X10', Y: 'Y10' },
+    { id: 'S4', anchor: 'A4', label: 'Schraagbrug', AL: 1580, LV: 1606, DL: 1829, MG: 2095, x: 817.9, y: 241.9, X: 'X4', Y: 'Y4' },
+    { id: 'S6', anchor: 'A6', label: 'Mijnsteun M-05', AL: 1760, LV: 1829, DL: 2166, MG: 2629, x: 1126.2, y: 223.9, X: 'X6', Y: 'Y6' },
+    { id: 'S10', anchor: 'A10', label: 'Hijstoren', AL: 3195, LV: 3243, DL: 3511, MG: 3852, x: 1122.8, y: 1014.8, X: 'X10', Y: 'Y10' },
   ],
   jumps: [], rough: () => 0.6, city: false, parapet: [[3556, 3828]], breach: [[1640, 1820], [2870, 2990], [4150, 4300]], ford: 1494.4, median: [], portalBots: 0.33,
 };

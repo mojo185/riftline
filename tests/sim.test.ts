@@ -3,7 +3,7 @@ import { EDGES, LAP, TRACK, edgeById, WALL, main, nearest, useTrack, wAt, zAt, t
 import { height, wallDist } from '../src/terrain';
 import { SPECS, Sim } from '../src/sim';
 import { Body } from '../src/body';
-import { canPass, createSections, isOpen, stepSections, type Racer } from '../src/sections';
+import { canPass, createSections, hurt, isOpen, stepSections, type Racer } from '../src/sections';
 
 describe('baan', () => {
   it('heeft de lengte en kleinste straal uit de specificatie', () => {
@@ -26,25 +26,30 @@ describe('baan', () => {
 
 describe('wederkerige destructie', () => {
   const run = (breakLap: number, laps = 3) => {
-    const s = createSections(), sec = s[1], r: Racer = { station: 1700, prevStation: 1700, lap: 1 };
+    const s = createSections().filter((q) => q.t === 0), sec = s[1], r: Racer = { station: 1700, prevStation: 1700, lap: 1 };
     const log: string[] = [];
     for (let k = 0; k < 9000 && r.lap <= laps; k++) {
       r.prevStation = r.station; r.station += 3.5;
       if (r.station >= LAP) { r.station -= LAP; r.prevStation = -1; r.lap++; }
       if (r.lap === breakLap && r.station > 2131) sec.integrity = 0;
       for (const e of stepSections(s, [r], laps, 0.1)) log.push(`${e.type}@${r.lap}`);
-      if (sec.state === 'DESTRUCTION_PENDING') { expect(isOpen(sec.X, s)).toBe(true); expect(isOpen(sec.Y, s)).toBe(false); }
+      if (sec.state === 'DESTRUCTION_PENDING') { expect(isOpen(sec.X, s, 0)).toBe(true); expect(isOpen(sec.Y, s, 0)).toBe(false); }
     }
     return { log, sec, s };
   };
   it('verandert de route pas in de volgende ronde, vóór de leider aankomt', () => {
     const { log, sec, s } = run(1);
     expect(log).toEqual(['broken@1', 'armed@2', 'transition@2', 'applied@2']);
-    expect(isOpen(sec.X, s)).toBe(false); expect(isOpen(sec.Y, s)).toBe(true);
+    expect(isOpen(sec.X, s, 0)).toBe(false); expect(isOpen(sec.Y, s, 0)).toBe(true);
+  });
+  it('laat schade doorwerken naar de latere tijd, maar niet terug', () => {
+    const go = (from: Timeline) => { const s = createSections(), r: Racer = { station: 1700, prevStation: 1700, lap: 1 }; hurt(s, s.find((q) => q.id === 'S6' && q.t === from)!, 100);
+      for (let k = 0; k < 2600; k++) { r.prevStation = r.station; r.station += 3.5; if (r.station >= LAP) { r.station -= LAP; r.prevStation = -1; r.lap++; } stepSections(s, [r], 3, 0.1); } return ([0, 1] as Timeline[]).map((t) => s.find((q) => q.id === 'S6' && q.t === t)!.config); };
+    expect(go(0)).toEqual(['B', 'B']); expect(go(1)).toEqual(['A', 'B']);
   });
   it('doet niets in de laatste ronde', () => { expect(run(3).log).toEqual(['expired@3']); });
   it('wacht met de overgang zolang er een voertuig in de sectie staat', () => {
-    const s = createSections(), sec = s[1]; sec.integrity = 0; sec.highestLapAL = 1;
+    const s = createSections().filter((q) => q.t === 0), sec = s[1]; sec.integrity = 0; sec.highestLapAL = 1;
     const parked: Racer = { station: 2300, prevStation: 2300, lap: 1 }, lead: Racer = { station: 1759, prevStation: 1758, lap: 2 };
     stepSections(s, [parked, lead], 3, 0.1); lead.prevStation = 1759; lead.station = 1762;
     stepSections(s, [parked, lead], 3, 0.1); expect(sec.state).toBe('EFFECT_ARMED');
@@ -108,7 +113,7 @@ describe('een verstoorde zijroute', () => {
   it.each(['dual', 'neon'] as const)('blijft op %s altijd berijdbaar, voor elke wagen en in elke tijdlijn', (id) => {
     useTrack(id);
     for (const d of TRACK.sections) for (const t of [0, 1] as Timeline[]) for (const cls of ['buggy', 'truck'] as const) {
-      const s = new Sim(3, null, 5), c = s.cars[0], e = edgeById.get(d.X)!, q = s.sections.find((z) => z.id === d.id)!; s.cars.length = 1; Object.assign(q, { config: 'B', state: 'EFFECT_APPLIED', integrity: 0 }); expect(isOpen(e, s.sections, t)).toBe(false); expect(canPass(e, s.sections, t)).toBe(true);
+      const s = new Sim(3, null, 5), c = s.cars[0], e = edgeById.get(d.X)!, q = s.sections.find((z) => z.id === d.id && z.t === t)!; s.cars.length = 1; Object.assign(q, { config: 'B', state: 'EFFECT_APPLIED', integrity: 0 }); expect(isOpen(e, s.sections, t)).toBe(false); expect(canPass(e, s.sections, t)).toBe(true);
       const st = d.DL - 170, i = Math.round((st / LAP) * (main.n - 1)); (s as unknown as { rnd: () => number }).rnd = () => 0.99; c.spec = SPECS[cls]; c.body.s = SPECS[cls].chassis; Object.assign(c, { skill: 1, lane: 0, timeline: t, ram: -1, progress: st, station: st, prevStation: st, lap: 1 }); s.started = true; s.time = 5;
       c.body.place(main.x[i], main.y[i], height(main.x[i], main.y[i], t), Math.atan2(main.ty[i], main.tx[i]), 24); let on = 0, bad = 0;
       while (s.time < 40 && c.station < d.MG + 40) { c.route = c.station > d.DL - 150 && c.station < e.to - 4 ? e : null; s.step(1 / 60); if (c.edge === e) on++; bad += s.events.filter((v) => v.type === 'recover').length; }
