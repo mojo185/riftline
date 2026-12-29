@@ -1,4 +1,5 @@
 import { EDGES, LAP, PORTALS, main, stationAt } from './track';
+import { HOT } from './body';
 import { isOpen } from './sections';
 import type { Car, Sim } from './sim';
 
@@ -12,7 +13,7 @@ const TURNS = EDGES.filter((e) => e.kind !== 'main').map((e) => {
 });
 
 export class Hud {
-  private last: Record<string, string> = {}; private msgT = 0; private g = $<HTMLCanvasElement>('map').getContext('2d')!; private base = document.createElement('canvas');
+  private last: Record<string, string> = {}; private msgT = 0; private heat = 0; private g = $<HTMLCanvasElement>('map').getContext('2d')!; private base = document.createElement('canvas');
   constructor() {
     this.base.width = 300; this.base.height = 225; const g = this.base.getContext('2d')!; g.lineCap = 'round'; g.lineJoin = 'round';
     const path = (e: (typeof EDGES)[0]) => { g.beginPath(); for (let i = 0; i < e.n; i += 4) g.lineTo(...this.xy(e.x[i], e.y[i])); if (e.kind === 'main') g.closePath(); };
@@ -29,7 +30,8 @@ export class Hud {
     const lap = Math.min(sim.laps, Math.max(1, me.lap)), t = me.finished || sim.time;
     this.set('lap', `<span>Ronde</span> ${lap}/${sim.laps}<br><span>Tijd</span> ${fmt(t).slice(0, -1)}${me.bestLap ? `<br><span>Beste</span> ${fmt(me.bestLap)}` : ''}`);
     this.set('spd', String(Math.round(Math.hypot(me.vx, me.vy) * 3.6))); this.set('line', me.timeline ? 'FUTURE' : 'PRESENT'); $('line').className = me.timeline ? 'f' : '';
-    ($('dmg').firstChild as HTMLElement).style.width = `${100 - me.damage}%`;
+    $('dmg').querySelector('i')!.style.width = `${100 - me.damage}%`;
+    const h = me.body.heat, hk = $('heat'); hk.querySelector('i')!.style.width = `${h * 100}%`; hk.classList.toggle('hot', h > HOT && h >= this.heat); hk.classList.toggle('cold', h < this.heat); this.heat = h;
     this.msgT -= dt; if (this.msgT < 0) $('msg').style.opacity = '0';
     let hint = ''; if (me.wrongWay > 1.2) hint = 'Verkeerde richting'; else if (me.stuck > 2.5) hint = 'Vast? Druk op Herstel (R)'; else if (me.edge === main) {
       const a = TURNS.map((q) => ({ ...q, d: q.e.from - me.station })).filter((q) => q.d > -15 && q.d < 190 && isOpen(q.e, sim.sections)).sort((p, q) => p.d - q.d)[0];

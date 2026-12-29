@@ -82,13 +82,13 @@ export class Net {
   sendHit(q: Section, dmg: number) { if (!this.isHost && this.sim) this.hit.send([this.sim.sections.indexOf(q), r2(dmg)], { target: this.hostId }).catch(() => {}); }
   sendEvent(e: SectionEvent) { if (this.isHost && this.sim) this.ev.send([this.sim.sections.indexOf(e.section), EVS.indexOf(e.type)]).catch(() => {}); }
 
-  private pack(c: Car): Raw { return [r2(c.x), r2(c.y), r2(c.z), r2(c.vx), r2(c.vy), r2(c.vz), ...c.body.q.map(r3), r3(c.yawRate), r2(c.progress), c.lap, c.timeline, EDGES.indexOf(c.edge), r2(c.finished), r2(c.bestLap), r2(c.steerPos), (c.grounded ? 1 : 0) | (c.input.brake > 0 ? 2 : 0) | (c.input.throttle > 0 ? 4 : 0) | (c.ghost > 0 ? 8 : 0) | (c.body.wrecked ? 16 : 0), r2(c.damage)]; }
+  private pack(c: Car): Raw { return [r2(c.x), r2(c.y), r2(c.z), r2(c.vx), r2(c.vy), r2(c.vz), ...c.body.q.map(r3), r3(c.yawRate), r2(c.progress), c.lap, c.timeline, EDGES.indexOf(c.edge), r2(c.finished), r2(c.bestLap), r2(c.steerPos), (c.grounded ? 1 : 0) | (c.input.brake > 0 ? 2 : 0) | (c.input.throttle > 0 ? 4 : 0) | (c.ghost > 0 ? 8 : 0) | (c.body.wrecked ? 16 : 0) | (c.body.boosting ? 32 : 0), r2(c.damage)]; }
   private apply(i: number, d: Raw) {
     const c = this.sim?.cars[i]; if (!c || !c.remote || d.length !== CARLEN) return; const n = d.map((v) => num(v)), first = !c.net, tl = n[13] === 1 ? 1 : 0;
     const l = Math.hypot(n[6], n[7], n[8], n[9]); if (l < 0.5) return;
     c.net = { x: n[0], y: n[1], z: n[2], vx: num(n[3], 80), vy: num(n[4], 80), vz: num(n[5], 80), q: [n[6] / l, n[7] / l, n[8] / l, n[9] / l], yawRate: num(n[10], 12), age: 0, progress: n[11], edge: EDGES[n[14]] ?? main };
     if (first || tl !== c.timeline) { Object.assign(c, { x: n[0], y: n[1], z: n[2] }); c.body.q = [n[6] / l, n[7] / l, n[8] / l, n[9] / l]; } c.timeline = tl; c.lap = n[12]; c.finished = Math.max(0, n[15]); c.bestLap = Math.max(0, n[16]); c.steerPos = num(n[17], 1);
-    const f = n[18]; c.grounded = !!(f & 1); c.input = { throttle: f & 4 ? 1 : 0, brake: f & 2 ? 1 : 0, steer: 0, hand: false }; c.ghost = f & 8 ? 0.3 : 0; c.down = !!(f & 16); c.damage = Math.max(0, num(n[19], 100));
+    const f = n[18]; c.grounded = !!(f & 1); c.input = { throttle: f & 4 ? 1 : 0, brake: f & 2 ? 1 : 0, steer: 0, hand: false, boost: false }; c.body.boosting = !!(f & 32); c.ghost = f & 8 ? 0.3 : 0; c.down = !!(f & 16); c.damage = Math.max(0, num(n[19], 100));
   }
   private bot(i: number) { this.slots[i] = ''; const c = this.sim?.cars[i]; if (c && !c.finished) { c.bot = true; if (this.isHost) this.sim!.adopt(c); } }
   private left(id: string) {

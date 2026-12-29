@@ -27,11 +27,16 @@ function normalAt(x: number, z: number, t: Timeline, e = 0.7) {
 /** Korte hobbels die de vering laten werken, te klein voor het hoogteraster. */
 const bump = (x: number, z: number) => Math.sin(x * 1.9 + Math.sin(z * 0.7) * 2) * Math.sin(z * 2.3 + Math.sin(x * 0.9) * 2);
 
+/** Boost uit Dustbreak: vanaf HOT waarschuwt de motor, bij 1 ontploft hij. */
+export const HOT = 0.66;
+export const BOOST = { top: 1.24, heat: 0.2, cool: 0.115, air: 0.12, water: 0.75 };
+
 export const steerLimit = (s: Chassis, v: number) => s.steer * lerp(1, 0.24, smooth(4, 42, Math.abs(v)));
 
 export class Body {
   p: V3 = [0, 0, 0]; q: [number, number, number, number] = [0, 0, 0, 1]; v: V3 = [0, 0, 0]; w: V3 = [0, 0, 0];
   x: V3 = [1, 0, 0]; u: V3 = [0, 1, 0]; f: V3 = [0, 0, 1];
+  heat = 0; boosting = false; wet = 0;
   I: V3; wheels: Wheel[] = []; hull: V3[] = []; steer = 0; speed = 0; ground = 4; air = 0; upside = 0; damage = 0; wrecked = 0; tumble = 0; slip = 0; ghost = 0; ride: number; events: BodyEvent[] = [];
   constructor(public s: Chassis) {
     const b = s.box, m = s.mass / 3;
@@ -43,7 +48,7 @@ export class Body {
   /** x, y in baancoördinaten; yaw zoals in de rest van de game. */
   place(x: number, y: number, z: number, yaw: number, speed = 0) {
     const th = yaw + Math.PI / 2; this.p = [x, z + this.ride + 0.12, -y]; this.q = [0, Math.sin(th / 2), 0, Math.cos(th / 2)]; this.v = [Math.cos(yaw) * speed, 0, -Math.sin(yaw) * speed]; this.w = [0, 0, 0];
-    this.steer = this.air = this.upside = this.wrecked = this.tumble = this.damage = this.slip = 0; for (const w of this.wheels) w.comp = this.s.sag; this.axes();
+    this.steer = this.air = this.upside = this.wrecked = this.tumble = this.damage = this.slip = this.heat = this.wet = 0; this.boosting = false; for (const w of this.wheels) w.comp = this.s.sag; this.axes();
   }
   axes() {
     const [a, b, c, d] = this.q, { x, u, f } = this;
@@ -59,19 +64,23 @@ export class Body {
     return 1 / this.s.mass + (cx * x[0] + cy * x[1] + cz * x[2]) ** 2 / I[0] + (cx * u[0] + cy * u[1] + cz * u[2]) ** 2 / I[1] + (cx * f[0] + cy * f[1] + cz * f[2]) ** 2 / I[2];
   }
   wreck() {
-    if (this.wrecked || this.ghost > 0) return; this.wrecked = 0.0001; const { v, w, x, f, p } = this, sp = Math.min(50, Math.hypot(v[0], v[2])), h = Math.abs(Math.sin(p[0] * 12.9 + p[2] * 78.2)), a = (h > 0.5 ? 1 : -1) * (4 + sp * 0.12), b = (h - 0.35) * (2 + sp * 0.13);
+    if (this.wrecked || this.ghost > 0) return; this.wrecked = 0.0001; this.boosting = false; const { v, w, x, f, p } = this, sp = Math.min(50, Math.hypot(v[0], v[2])), h = Math.abs(Math.sin(p[0] * 12.9 + p[2] * 78.2)), a = (h > 0.5 ? 1 : -1) * (4 + sp * 0.12), b = (h - 0.35) * (2 + sp * 0.13);
     v[1] = Math.max(v[1], 0) + 4 + sp * 0.09; for (let k = 0; k < 3; k++) w[k] += f[k] * a + x[k] * b; this.events.push({ t: 'wreck' });
   }
 
   /** rough = ruwheid van de weg volgens het baanontwerp, top = topsnelheid op dit wegdek. */
-  step(dt: number, input: { throttle: number; brake: number; steer: number; hand: boolean }, t: Timeline, rough: number, top: number) {
+  step(dt: number, input: { throttle: number; brake: number; steer: number; hand: boolean; boost?: boolean }, t: Timeline, rough: number, top: number) {
     const { p, v, w, x, u, f, s } = this, m = s.mass; this.axes();
     if (this.ghost > 0) this.ghost -= dt; if (this.wrecked) this.wrecked += dt; if (this.tumble > 0) this.tumble -= dt;
     v[1] -= G * dt; const vf = v[0] * f[0] + v[1] * f[1] + v[2] * f[2], spd = Math.hypot(v[0], v[1], v[2]), alive = !this.wrecked, loose = this.tumble > 0; this.speed = vf;
     this.steer += clamp((alive ? input.steer * steerLimit(s, vf) : 0) - this.steer, -dt * 2.6, dt * 2.6);
-    let drive = 0;
+    // Boost maakt de motor heet. Loslaten, springen en water koelen hem af.
+    this.boosting = alive && !!input.boost && input.throttle > 0.1; const bo = this.boosting ? 1 : 0;
+    if (alive) { this.heat = Math.max(0, this.heat + dt * (bo ? BOOST.heat : -(BOOST.cool + (this.air > 0.25 ? BOOST.air : 0) + this.wet * BOOST.water))); if (this.heat >= 1) { this.heat = 1; this.ghost = 0; this.wreck(); } }
+    if (bo) top *= BOOST.top; const vmax = s.vmax * (1 + (BOOST.top - 1) * bo);
+    let drive = 0, wets = 0;
     if (alive) {
-      drive = input.throttle * Math.min(s.acc, s.power / Math.max(4, Math.abs(vf))) * clamp((s.vmax - vf) / 6);
+      drive = input.throttle * Math.min(s.acc, (s.power * (1 + 0.5 * bo)) / Math.max(4, Math.abs(vf))) * (1 + 0.35 * bo) * clamp((vmax - vf) / 6);
       if (input.brake > 0) { if (vf > 1.5) drive -= input.brake * 15; else drive = -input.brake * 6.5 * clamp((11 + vf) / 4); }
     }
     let ground = 0, slip = 0; const cd = Math.cos(this.steer), sd = -Math.sin(this.steer), k = (m * G) / 4 / s.sag, c = 2 * Math.sqrt((k * m) / 4);
@@ -91,11 +100,11 @@ export class Body {
         if (hb) Fl = -Math.sign(vl) * Math.min(grip * 0.75, (Math.abs(vl) * m * 0.2) / dt);
         Fl -= vl * m * (0.006 + 0.02 * off + 0.035 * wet) + (vl > top ? (vl - top) * m * 0.14 : 0); if (alive && input.throttle < 0.05 && input.brake < 0.05) Fl -= vl * m * 0.03; Fl = clamp(Fl, -grip * 1.25, grip * 1.25);
         const lift = loose ? 0.1 : 0.62; this.impulse(rx + u[0] * lift, ry + u[1] * lift, rz + u[2] * lift, (dx * Fl + lx * Fs) * dt, (dy * Fl + ly * Fs) * dt, (dz * Fl + lz * Fs) * dt);
-        wh.slip = Math.abs(vs) + (hb ? Math.abs(vl) * 0.6 : 0); slip += wh.slip / 4; wh.om = hb ? 0 : vl / wh.R;
+        wh.slip = Math.abs(vs) + (hb ? Math.abs(vl) * 0.6 : 0); slip += wh.slip / 4; wets += wet / 4; wh.om = hb ? 0 : vl / wh.R;
       } else { wh.comp = Math.max(0, old - dt * 3); wh.slip = 0; wh.om += input.throttle * 12 * dt; }
       wh.spin += wh.om * dt;
     }
-    this.ground = ground; this.slip = slip;
+    this.ground = ground; this.slip = slip; this.wet = wets;
     if (alive && ground > 1) { const g = DOWN(spd) * dt; v[0] -= u[0] * g; v[1] -= u[1] * g; v[2] -= u[2] * g; }
     if (ground) { if (this.air > 0.3) this.events.push({ t: 'land', a: this.air }); this.air = 0; }
     else if (alive) { // in de lucht zacht met het terrein mee draaien, met een beetje invloed van gas en rem
@@ -145,7 +154,7 @@ export function collideBodies(a: Body, b: Body) {
       const dv = J / c.s.mass, to = (e: number[]) => q * (nx * e[0] + ny * e[1] + nz * e[2]); if (-vn > 1.5) c.events.push({ t: 'hit', a: -vn, x: mx, y: my, z: mz, n: [nx * q, ny * q, nz * q] });
       const heavy = o.s.mass > c.s.mass * 2.2, struck = to(o.f) > 0.55 && to(ov) > 0, rams = !struck && to(c.f) < -0.55 && to(ov) < 4, side = to(c.x);
       if (dv > (struck && c.s.mass < o.s.mass * 2.2 ? 4.5 : 8) && !c.wrecked && Math.abs(side) > 0.55) { c.tumble = Math.max(c.tumble, Math.min(1.5, dv * 0.13)); const r = -side * Math.min(5, dv * 0.55); for (let i2 = 0; i2 < 3; i2++) c.w[i2] += c.f[i2] * r; c.v[1] += Math.min(3, dv * 0.35); }
-      const limit = (struck ? 10.5 : rams ? (heavy ? 17 : 1e9) : 15) * (1 - 0.35 * c.damage); if (dv > limit) c.wreck(); else if (dv > 2) c.damage = Math.min(1, c.damage + (dv - 2) * (struck ? 0.045 : 0.018));
+      const limit = (struck ? (o.boosting ? (heavy ? 7.5 : 5.5) : 10.5) : rams ? (heavy ? 17 : 1e9) : 15) * (1 - 0.35 * c.damage); if (dv > limit) c.wreck(); else if (dv > 2) c.damage = Math.min(1, c.damage + (dv - 2) * (struck ? 0.045 : 0.018));
     }
   }
 }

@@ -19,7 +19,7 @@ export const SPECS: Record<ClassId, Spec> = {
     chassis: { mass: 3600, hw: 1.02, hf: 1.72, hr: 1.55, R: 0.62, Rf: 0.62, L: 0.6, sag: 0.17, acc: 11.2, power: 222, vmax: 44.5, grip: 1.04, steer: 0.48, box: [1.1, 0.95, 2.45], cy: 0.6 } },
 };
 
-export interface Input { throttle: number; brake: number; steer: number; hand: boolean }
+export interface Input { throttle: number; brake: number; steer: number; hand: boolean; boost: boolean }
 /** Startplaats in een kamer. mine = jouw auto, remote = wordt door een ander toestel gereden. */
 export interface Slot { cls: ClassId; name: string; bot: boolean; mine: boolean; remote: boolean }
 /** Klap op de carrosserie: plek en richting in de assen van de wagen. */
@@ -35,6 +35,7 @@ export interface Car extends Racer {
   grounded: boolean; air: number; landing: number; slip: number; timeline: Timeline;
   progress: number; edge: Edge; side: number; dist: number;
   input: Input; steerPos: number; ghost: number; stuck: number; finished: number; hits: Record<string, number>;
+  /** Bots: tot welke hitte ze durven boosten, en hoelang nog. */ nerve: number; boostT: number;
   damage: number; lastPortal: number; wrongWay: number;
   route: Edge | null; decided: number; lane: number; laneNow: number; skill: number; bestLap: number; lapStart: number;
 }
@@ -78,7 +79,7 @@ export class Sim {
       id, name, spec, player, bot: !player, remote: false, net: null, color: COLORS[id], x, y, z: height(x, y, 0), vx: 0, vy: 0, vz: 0,
       yaw: Math.atan2(main.ty[i], main.tx[i]), pitch: 0, roll: 0, yawRate: 0, grounded: true, air: 0, landing: 0, slip: 0, timeline: 0,
       progress, station: st, prevStation: st, lap: Math.floor(progress / LAP) + 1, edge: main, side: lat, dist: Math.abs(lat),
-      input: { throttle: 0, brake: 0, steer: 0, hand: false }, steerPos: 0, ghost: 0, stuck: 0, finished: 0, hits: {}, damage: 0, lastPortal: -9, wrongWay: 0,
+      input: { throttle: 0, brake: 0, steer: 0, hand: false, boost: false }, nerve: 0.72 + this.rnd() * 0.2, boostT: 0, steerPos: 0, ghost: 0, stuck: 0, finished: 0, hits: {}, damage: 0, lastPortal: -9, wrongWay: 0,
       route: null, decided: -1, lane: (this.rnd() - 0.5) * 1.1, laneNow: clamp(lat / 9, -1, 1), skill: 0.93 + this.rnd() * 0.07, bestLap: 0, lapStart: 0,
     };
   }
@@ -296,7 +297,11 @@ export class Sim {
     let lead = 1e9; for (const o of this.cars) if (!o.bot && !o.finished) lead = Math.min(lead, c.progress - o.progress); if (lead < 1e8 && lead > 90) target *= 1 - 0.13 * clamp((lead - 90) / 250, 0, 1);
     const off = c.dist > wAt(c.edge, 0, t) / 2 + 6; if (off) target = Math.min(target, 18);
     c.input.throttle = v < target ? 1 : 0; c.input.brake = v > target + 1.5 ? clamp((v - target) / 5, 0.2, 1) : 0; c.input.hand = false;
-    if (c.finished) { c.input.throttle = v < 14 ? 0.5 : 0; if (v > 16) c.input.brake = 0.6; }
+    // Bots boosten alleen op rechte stukken, en laten ruim voor de motor het begeeft weer los.
+    const straight = target > 34 && Math.abs(c.input.steer) < 0.4 && c.grounded && !off;
+    if (c.boostT > 0) { c.boostT -= dt; if (c.body.heat > c.nerve) c.boostT = 0; } else if (this.time > 3 && straight && target > 40 && c.body.heat < 0.3 && !(lead < 1e8 && lead > 60) && this.rnd() < dt * (0.12 + 0.2 * c.nerve)) c.boostT = 1.2 + this.rnd() * 2;
+    c.input.boost = c.boostT > 0 && straight && c.body.heat < c.nerve;
+    if (c.finished) { c.input.boost = false; c.input.throttle = v < 14 ? 0.5 : 0; if (v > 16) c.input.brake = 0.6; }
   }
 }
 

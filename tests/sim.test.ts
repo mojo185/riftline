@@ -62,7 +62,7 @@ describe('race met acht bots', () => {
       for (const c of s.cars) used.add(c.edge.id);
       for (const e of s.events) { if (e.type === 'recover') { recovers++; where.push(`${e.car.spec.id}:${Math.round(e.car.station)}`); } if (e.type === 'portal') portals++; }
     }
-    console.log(seed, s.ranking.map((c) => `${c.spec.id} ${c.finished.toFixed(1)}/${c.bestLap.toFixed(1)} d${c.damage.toFixed(0)} p${(c.progress / LAP).toFixed(2)}`).join(' | '), { recovers, portals }, [...used].join(' '), where.join(' '));
+    console.log(seed, 'oververhit', s.cars.filter((c) => c.body.heat >= 1).length, s.ranking.map((c) => `${c.spec.id} ${c.finished.toFixed(1)}/${c.bestLap.toFixed(1)} d${c.damage.toFixed(0)} p${(c.progress / LAP).toFixed(2)}`).join(' | '), { recovers, portals }, [...used].join(' '), where.join(' '));
     expect(s.cars.every((c) => c.finished > 0)).toBe(true);
     expect(recovers).toBeLessThan(12); expect(portals).toBeGreaterThan(0);
     const best = Math.min(...s.cars.map((c) => c.bestLap)); expect(best).toBeGreaterThan(115); expect(best).toBeLessThan(190);
@@ -75,5 +75,14 @@ describe('sturen', () => {
     const yr = () => c.w[0] * c.u[0] + c.w[1] * c.u[1] + c.w[2] * c.u[2], go = (sec: number, steer: number) => { for (let k = 0; k < sec * 120; k++) c.step(1 / 120, { throttle: 1, brake: 0, steer, hand: false }, 0, 1, 40); };
     go(0.3, 0); const a = yr(); go(0.25, 1); const right = yr() - a; go(0.35, -1); const left = yr();
     expect(right).toBeLessThan(-0.45); expect(left).toBeGreaterThan(0.1); expect(c.u[1]).toBeGreaterThan(0.7); expect(c.wrecked).toBe(0);
+  });
+});
+
+describe('boost', () => {
+  const drive = (boost: boolean, sec: number) => { const c = new Body(SPECS.rally.chassis), i = Math.round(3410 / main.step); c.place(main.x[i], main.y[i], height(main.x[i], main.y[i], 0), Math.atan2(main.ty[i], main.tx[i]), 25); for (let k = 0; k < sec * 120; k++) c.step(1 / 120, { throttle: 1, brake: 0, steer: 0, hand: false, boost }, 0, 1, 46); return c; };
+  it('is sneller en maakt de motor heet', () => { const a = drive(false, 2), b = drive(true, 2); expect(b.speed).toBeGreaterThan(a.speed + 3); expect(b.heat).toBeCloseTo(0.4, 1); expect(a.heat).toBe(0); });
+  it('ontploft pas bij een volle balk en koelt daarna af', () => {
+    const c = drive(true, 0); c.heat = 0.99; c.step(1 / 60, { throttle: 1, brake: 0, steer: 0, hand: false, boost: true }, 0, 1, 46); expect(c.wrecked).toBe(0);
+    c.step(1 / 10, { throttle: 0, brake: 0, steer: 0, hand: false, boost: true }, 0, 1, 46); expect(c.heat).toBeLessThan(0.99); c.heat = 0.999; c.step(1 / 60, { throttle: 1, brake: 0, steer: 0, hand: false, boost: true }, 0, 1, 46); expect(c.wrecked).toBeGreaterThan(0);
   });
 });

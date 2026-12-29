@@ -1,8 +1,9 @@
+import { HOT } from './body';
 import type { Car } from './sim';
 
 /** Alles wordt live opgewekt; er zijn geen geluidsbestanden. */
 export class Sound {
-  private c?: AudioContext; private out!: GainNode; private o: OscillatorNode[] = []; private eg!: GainNode; private lp!: BiquadFilterNode; private ng!: GainNode; private nf!: BiquadFilterNode; private wg!: GainNode; private noise!: AudioBuffer; private rpm = 0.2; private gear = 0;
+  private c?: AudioContext; private out!: GainNode; private o: OscillatorNode[] = []; private eg!: GainNode; private lp!: BiquadFilterNode; private ng!: GainNode; private nf!: BiquadFilterNode; private wg!: GainNode; private noise!: AudioBuffer; private rpm = 0.2; private warnT = 0; private bg!: GainNode; private gear = 0;
   on = true;
   start() {
     if (this.c) { void this.c.resume(); return; }
@@ -12,11 +13,17 @@ export class Sound {
     const sh = c.createWaveShaper(), cv = new Float32Array(256); for (let i = 0; i < 256; i++) cv[i] = Math.tanh((i / 128 - 1) * 2.4); sh.curve = cv; this.lp.connect(sh).connect(this.eg).connect(this.out);
     for (const [t, g] of [['sawtooth', 0.34], ['square', 0.2], ['sawtooth', 0.22]] as [OscillatorType, number][]) { const o = c.createOscillator(), a = c.createGain(); o.type = t; a.gain.value = g; o.connect(a).connect(this.lp); o.start(); this.o.push(o); }
     const loop = (f: BiquadFilterNode) => { const s = c.createBufferSource(), g = c.createGain(); s.buffer = this.noise; s.loop = true; g.gain.value = 0; s.connect(f).connect(g).connect(this.out); s.start(); return g; };
+    const bf = c.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = 950; bf.Q.value = 0.8; this.bg = loop(bf);
     this.nf = c.createBiquadFilter(); this.nf.type = 'bandpass'; this.nf.frequency.value = 700; this.nf.Q.value = 0.5; this.ng = loop(this.nf); const wf = c.createBiquadFilter(); wf.type = 'lowpass'; wf.frequency.value = 380; this.wg = loop(wf);
   }
   mute(m: boolean) { this.on = !m; if (this.c) this.out.gain.setTargetAtTime(m ? 0 : 0.5, this.c.currentTime, 0.05); }
+  /** Sissen van de boost, en piepjes die sneller gaan naarmate de motor heter wordt. */
+  boost(car: Car, live: boolean, dt: number) {
+    if (!this.c) return; const b = car.body, on = live && b.boosting; this.bg.gain.setTargetAtTime(on ? 0.3 : 0, this.c.currentTime, 0.05);
+    if (on && b.heat > HOT) { if ((this.warnT -= dt) <= 0) { const k = (b.heat - HOT) / (1 - HOT); this.tone(900 + k * 700, 900 + k * 700, 0.08, 0.3 + k * 0.15, 'square'); this.warnT = 0.3 - 0.225 * k; } } else this.warnT = 0;
+  }
   engine(car: Car, live: boolean) {
-    if (!this.c) return; const t = this.c.currentTime, v = Math.hypot(car.vx, car.vy), id = car.spec.id, base = id === 'truck' ? 31 : id === 'buggy' ? 58 : 46, G = [0, 9, 17, 26, 35, 99];
+    if (!this.c) return; const t = this.c.currentTime, v = Math.hypot(car.vx, car.vy) / (car.body.boosting ? 1.12 : 1), id = car.spec.id, base = id === 'truck' ? 31 : id === 'buggy' ? 58 : 46, G = [0, 9, 17, 26, 35, 99];
     if (v > G[this.gear + 1]) this.gear++; else if (this.gear && v < G[this.gear] - 2.5) this.gear--;
     const lo = this.gear ? G[this.gear] * 0.62 : 0, hi = Math.min(48, G[this.gear + 1]), tg = car.grounded ? 0.22 + 0.78 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 1.0; this.rpm += (Math.max(tg, car.input.throttle * 0.3) - this.rpm) * 0.16;
     const f = base * (0.75 + this.rpm * 2.1); [1, 0.5, 2.01].forEach((m, i) => this.o[i].frequency.setTargetAtTime(f * m, t, 0.03));

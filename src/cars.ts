@@ -14,6 +14,8 @@ const WHEELS: Record<ClassId, Wheel[]> = {
   buggy: four(0.96, 1.36, -1.3, 0.45, 'w_buggy_f', 'w_buggy_r', 0.98, 0.5),
   truck: four(1.02, 1.72, -1.55, 0.62, 'w_truck', 'w_truck'),
 };
+/** Uitlaten: x (links en rechts), hoogte, lengteplek en straal van de vlam. */
+const EXHAUST: Record<ClassId, [number, number, number, number]> = { rally: [0.32, 0.42, -2.05, 0.1], buggy: [0.2, 0.72, -1.72, 0.1], truck: [0.62, 0.85, -2.5, 0.16] };
 /** Zones waar de tijdlijnen elkaar raken: tegenstanders uit de andere tijdlijn zijn er zichtbaar als schim. */
 const BREACH = [[1640, 1820], [2870, 2990], [4150, 4300]];
 
@@ -21,13 +23,15 @@ export class CarView {
   root = new THREE.Group(); body = new THREE.Group();
   wheels: { o: THREE.Object3D; spin: THREE.Object3D; w: Wheel }[] = [];
   prev = new Float64Array(7); cur = new Float64Array(7); q = new THREE.Quaternion(); lost = 0; smoke = 0;
-  dents!: Dents;
+  dents!: Dents; flames: THREE.Object3D[] = [];
   tail!: THREE.MeshStandardMaterial; mats: THREE.MeshStandardMaterial[] = []; ghosted = false;
   dirt = { value: 0 };
 }
 
 export class Fleet {
   group = new THREE.Group(); views: CarView[] = [];
+  private cone = new THREE.ConeGeometry(1, 1, 10, 1, true).translate(0, 0.5, 0).rotateX(-Math.PI / 2); // punt naar achteren
+  private fire = [[2.6, 0.75, 0.12, 0.5], [1.2, 2.0, 3.2, 0.75]].map(([r, g, b, o]) => new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   private debris: { o: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; r: number; t: number; tl: Timeline }[] = []; private shard = new THREE.TetrahedronGeometry(0.16);
   private nodes = new Map<string, THREE.Object3D>();
   private ghostMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.9, 1.25), transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -57,6 +61,7 @@ export class Fleet {
     const shell = copy(cls), soft: THREE.BufferGeometry[] = []; shell.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.soft) { m.geometry = m.geometry.clone(); soft.push(m.geometry); } }); v.dents = new Dents(soft, cls === 'truck' ? 0.38 : 0.3);
     v.body.add(shell); v.root.add(v.body);
     for (const w of WHEELS[cls]) { const o = new THREE.Group(), spin = new THREE.Group(), m = copy(w.node); if (w.x < 0) m.rotation.y += Math.PI; spin.add(m); o.add(spin); o.position.set(w.x, w.y, w.z); v.root.add(o); v.wheels.push({ o, spin, w }); }
+    for (const x of [-1, 1]) { const f = new THREE.Group(), [px, py, pz, r] = EXHAUST[cls]; f.position.set(x * px, py, pz); this.fire.forEach((m, k) => { const c = new THREE.Mesh(this.cone, m); c.scale.set(r * (k ? 0.55 : 1), r * (k ? 0.55 : 1), k ? 0.55 : 1); f.add(c); }); f.visible = false; v.body.add(f); v.flames.push(f); }
     return v;
   }
   /** Modder en stof: onderaan dichter, groeit tijdens de race. */
@@ -91,10 +96,11 @@ export class Fleet {
       this.tmp.set(0, -b.ride, 0).applyQuaternion(v.q); v.root.position.set(l(0) - 900 + this.tmp.x, l(1) - 1490 + this.tmp.y, l(2) + 650 + this.tmp.z);
       const same = c.timeline === tl, br = !same && BREACH.some(([s, e]) => c.station > s && c.station < e && focus.station > s - 60 && focus.station < e + 60);
       v.root.visible = same || br; if (!v.root.visible) return;
-      if (br !== v.ghosted) { v.ghosted = br; v.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.material = br ? this.ghostMat : m.userData.mat; m.castShadow = !br; } }); }
+      if (br !== v.ghosted) { v.ghosted = br; v.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.mat) { m.material = br ? this.ghostMat : m.userData.mat; m.castShadow = !br; } }); }
       if (c.ghost > 0 && Math.floor(world.uni.uTime.value * 9) % 2) v.root.visible = false;
       const st = c.remote ? c.steerPos : b.steer;
       v.wheels.forEach((w, k) => { const n = b.wheels.find((u) => u.front === w.w.front && u.x > 0 === w.w.x > 0)!; w.spin.rotation.x = n.spin; if (w.w.front) w.o.rotation.y = -st; w.o.position.y = b.ride + 0.13 - ch.L + n.comp; w.o.visible = !(v.lost & (1 << k)); });
+      for (const w of v.flames) { w.visible = b.boosting && !br; w.scale.set(1, 1, (c.spec.id === 'truck' ? 1.5 : 1.1) * (0.7 + Math.random() * 0.6)); }
       const f = Math.abs(b.speed); v.tail.emissiveIntensity = b.wrecked ? 0 : c.input.brake > 0 || c.input.hand ? 5 : 0.9;
       const wet = c.z < 1494.5 && c.timeline === 0; v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
     });

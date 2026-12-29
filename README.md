@@ -10,11 +10,14 @@ Speel op https://mojo185.github.io/riftline/
 |---|---|---|
 | Gas, rem | Pijltjes, WASD of ZQSD | Triggers |
 | Sturen | Pijltjes, WASD of ZQSD | Linkerstick |
-| Handrem | Spatie | A |
+| Boost | Shift | A |
+| Handrem | Spatie | B of RB |
 | Herstel | R | Y |
 | Pauze | Esc | Start |
 
 Op een telefoon gaat het gas vanzelf en staan de knoppen op het scherm.
+
+Boost geeft een kwart meer topsnelheid, maar maakt de motor heet. Bij een volle balk ontploft hij. Loslaten koelt, springen koelt sneller en water het snelst.
 
 ## Samen rijden
 
