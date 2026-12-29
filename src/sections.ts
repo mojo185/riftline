@@ -21,9 +21,11 @@ export const createSections = (): Section[] => TRACK.sections.flatMap((d) => ([0
   state: 'INTACT', config: 'A', integrity: 100, highestLapAL: 0, targetLap: 0, activeLap: 0, timer: 0,
 })));
 
-/** Schade werkt door naar de latere tijd: wat in het heden breekt, is ook in de toekomst stuk. Andersom niet. */
+/** De vroegste tijd van deze race. */
+export const first = (): Timeline => (TRACK.past ? 1 : 0);
+/** Schade werkt door naar de latere tijd: wat vroeger breekt, is later ook stuk. Andersom niet. */
 export function hurt(sections: Section[], s: Section, dmg: number) {
-  for (const q of sections) if (q.id === s.id && q.t >= s.t) q.integrity = Math.max(0, q.integrity - dmg);
+  for (const q of sections) if (q.id === s.id && (q === s || s.t === first())) q.integrity = Math.max(0, q.integrity - dmg);
 }
 
 export const TRANSITION = 4; // 0,25 s voorsprong + 3,75 s beweging

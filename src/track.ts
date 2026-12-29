@@ -1,8 +1,8 @@
 import { cr, pchip, type P } from './spline';
-import { DUAL } from './trackdata';
+import { DUAL, PAST } from './trackdata';
 import { NEON } from './neondata';
 
-export type TrackId = 'dual' | 'neon';
+export type TrackId = 'dual' | 'neon' | 'past';
 /** Steile rand op een route: de weg loopt op en valt dan weg. gap = kloof erachter. */
 export interface Jump { edge: string; at: number; run: number; h: number; only?: Timeline }
 export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number]; /** Rijen obstakels zodra de route verstoord is. */ rows?: number; /** Ruwheid van een verstoorde route zonder losse obstakels, voor smalle bruggen. */ worn?: number }
@@ -18,9 +18,10 @@ export interface TrackDef {
   parapet: [number, number][]; breach: [number, number][]; ford: number;
   /** Stukken waar pilaren of containers midden op de weg staan. */ median: [number, number, Timeline | 2][];
   portalBots: number;
+  /** De andere tijd is het verleden in plaats van de toekomst. */ past?: boolean;
 }
 export const WALL = 1.1;
-/** Tijdlijn: 0 = Present, 1 = Future. */
+/** Tijdlijn: 0 = Present, 1 = de andere tijd (Future, of Past als TRACK.past). */
 export type Timeline = 0 | 1;
 export type SectionId = string;
 
@@ -107,7 +108,7 @@ const smooth = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * 
 
 export let TRACK: TrackDef, LAP = 0, NODES: number[] = [], main: Edge, EDGES: Edge[] = [], PORTALS: PortalDef[] = [], J8_LIP = -1, J8_GAP = 0;
 export let edgeById = new Map<string, Edge>();
-export const DEFS: Record<TrackId, TrackDef> = { dual: DUAL, neon: NEON };
+export const DEFS: Record<TrackId, TrackDef> = { dual: DUAL, neon: NEON, past: PAST };
 const listeners: (() => void)[] = [];
 /** Alles wat van de baan afhangt meldt zich hier en rekent zichzelf opnieuw uit. */
 export function onTrack(f: () => void) { listeners.push(f); f(); }

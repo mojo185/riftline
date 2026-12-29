@@ -37,6 +37,8 @@ export class Sound {
   crash(p: number) { this.burst(0.35, 1800, 90, Math.min(0.9, p * 0.06)); this.tone(110, 38, 0.25, Math.min(0.7, p * 0.05)); }
   land(p: number) { this.burst(0.25, 600, 70, Math.min(0.7, p * 0.07)); }
   portal() { this.burst(1.1, 300, 5200, 0.5, 'bandpass'); this.tone(70, 420, 0.9, 0.35); this.tone(880, 220, 1.2, 0.12, 'triangle'); }
+  /** Stoomfluit: aankomst in het verleden. */
+  whistle() { for (const f of [620, 780, 932]) this.tone(f, f * 1.03, 1.1, 0.07, 'triangle'); this.burst(1, 3000, 1800, 0.12, 'bandpass'); }
   break_() { this.burst(1.8, 1400, 50, 1); this.tone(60, 28, 1.6, 0.8); }
   beep(hi: boolean) { this.tone(hi ? 880 : 440, hi ? 880 : 440, hi ? 0.6 : 0.2, 0.25, 'triangle'); }
 }

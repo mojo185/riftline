@@ -73,7 +73,7 @@ const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linea
   X10: { rows: 1, rough: [0.5, 0.5], section: 'S10', config: 'A', bots: [0.35, 0.6, 0.05] }, Y10: { rough: [1.3, 1.3], section: 'S10', config: 'B', bots: [0.45, 0.3, 0.7] },
 };
 export const DUAL: TrackDef = {
-  id: 'dual', name: 'Dual Peaks', blurb: 'Bergpas, dam en mijn. Hoog, open en ruw.', lap: 4346, main: MAIN,
+  id: 'dual', name: 'Dual Peaks', blurb: 'Bergpas, dam en mijn. Van nu naar de toekomst.', lap: 4346, main: MAIN,
   side: Object.fromEntries(Object.entries(SIDE).map(([k, s]) => [k, { ...s, ...META[k] }])),
   portals: [{ id: 'PT1', from: 485, to: 625, at: 555, off: 15 }, { id: 'PT2', from: 1219, to: 1347, at: 1283, off: 12 }, { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 }],
   sections: [
@@ -83,3 +83,8 @@ export const DUAL: TrackDef = {
   ],
   jumps: [], rough: () => 0.6, city: false, parapet: [[3556, 3828]], breach: [[1640, 1820], [2870, 2990], [4150, 4300]], ford: 1494.4, median: [], portalBots: 0.33,
 };
+
+/** Dual Peaks als race naar het verleden: dezelfde plattegrond, en het verleden heeft de hoogtes van het heden. */
+export const PAST: TrackDef = { ...DUAL, id: 'past', name: 'Dual Peaks 1960', blurb: 'Zelfde pas, van nu naar het verleden.', past: true,
+  main: DUAL.main.map((r) => [r[0], r[1], r[2], r[3], r[4], r[5], r[4], r[5]]),
+  side: Object.fromEntries(Object.entries(DUAL.side).map(([k, s]) => [k, { ...s, pts: s.pts.map((p) => [p[0], p[1], p[2], p[2], p[4]]), rough: [s.rough[0], s.rough[0]] }])) };

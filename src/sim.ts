@@ -207,7 +207,7 @@ export class Sim {
         // Anker: 10 m naast de hartlijn, alleen bewust te raken. Een klap ertegen kost schade, nooit de wagen.
         if (s.integrity > 0) this.solid(c, s.ax, s.ay, 1.3, 1e9, (v) => {
           const key = `${s.id}:${c.lap}`;
-          if (v >= 12 && !c.hits[key]) { c.hits[key] = 1; const dmg = anchorDamage(c.spec.anchorHit, v); hurt(this.sections, s, dmg); this.events.push({ type: 'anchorHit', car: c, section: s, dmg }); }
+          if (v >= 12 && !c.hits[key]) { c.hits[key] = 1; const dmg = anchorDamage(c.spec.anchorHit, v) * (TRACK.past && c.timeline ? 0.8 : 1); /* nieuw bouwwerk is sterker */ hurt(this.sections, s, dmg); this.events.push({ type: 'anchorHit', car: c, section: s, dmg }); }
         });
         for (const e of [s.X, s.Y]) if (!isOpen(e, this.sections, c.timeline)) for (const b of blockers(e)) this.solid(c, b[0], b[1], b[2], 19);
       }

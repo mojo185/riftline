@@ -5,6 +5,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import './style.css';
 import { DualWorld } from './dualworld';
+import { PastWorld } from './pastworld';
+import { first } from './sections';
 import { World, toW, type Quality } from './world';
 import { NeonWorld } from './neonworld';
 import { Fleet } from './cars';
@@ -56,7 +58,7 @@ function loadTrack(id: TrackId): Promise<void> {
   if (busy) return busy.then(() => loadTrack(id)); if (ready && TRACK.id === id) return Promise.resolve();
   const L = $('load'), bar = L.querySelector('i') as HTMLElement; L.hidden = false; L.style.opacity = '1'; bar.style.width = '4%'; $('loadt').textContent = `${DEFS[id].name} laden`; ready = false;
   return (busy = (async () => {
-    await new Promise((r) => setTimeout(r, 60)); if (world.group.parent) world.dispose(); useTrack(id); world = id === 'neon' ? new NeonWorld(Q) : new DualWorld(Q);
+    await new Promise((r) => setTimeout(r, 60)); if (world.group.parent) world.dispose(); useTrack(id); world = id === 'neon' ? new NeonWorld(Q) : id === 'past' ? new PastWorld(Q) : new DualWorld(Q);
     await Promise.all([world.load(renderer, (f) => (bar.style.width = `${4 + f * 86}%`)), fleet.views.length ? null : fleet.load()]); scene.add(world.group);
     setup(); camera(0); world.sides.forEach((s) => (s.visible = true)); look(1); await renderer.compileAsync(scene, cam); look(0); await renderer.compileAsync(scene, cam); world.update(cam.position, 0, 0);
     ready = true; last = performance.now(); L.style.opacity = '0'; setTimeout(() => { if (ready) L.hidden = true; }, 450);
@@ -78,7 +80,7 @@ const trackButtons = (id: TrackId) => Object.values(DEFS).map((d) => `<button da
 function chooseTrack(id: TrackId, then: () => void) { want = id; try { localStorage.setItem('rl-baan', id); } catch { /* niet erg */ } void loadTrack(id).then(then, () => {}); }
 function menu() {
   const s = SPECS[cls], bar = (v: number) => `<i style="--v:${Math.round(v)}%"></i>`;
-  ui(`<div class="panel"><h1>RIFTLINE</h1><div class="row tracks">${trackButtons(TRACK.id)}</div><p>Wat je deze ronde breekt, verandert de volgende.</p>
+  ui(`<div class="panel"><h1>RIFTLINE</h1><div class="row tracks">${trackButtons(TRACK.id)}</div><p>${TRACK.past ? 'Wat je in het verleden breekt, is ook in het heden stuk.' : 'Wat je in het heden breekt, is ook in de toekomst stuk.'}</p>
   <div class="row">${(['buggy', 'rally', 'truck'] as ClassId[]).map((c) => `<button data-c="${c}" aria-pressed="${c === cls}">${SPECS[c].name[0] + SPECS[c].name.slice(1).toLowerCase()}</button>`).join('')}</div>
   <p>${s.label}. ${s.blurb}</p><div class="bars">Topsnelheid${bar((s.top - 36) * 9)}Grip${bar((s.grip - 0.8) * 560)}Terrein${bar((s.roughMax - 30) * 5.8)}Breekkracht${bar(s.anchorHit * 1.4)}</div>
   <div class="row">${[1, 2, 3].map((n) => `<button data-l="${n}" aria-pressed="${n === laps}">${n} ${n > 1 ? 'rondes' : 'ronde'}</button>`).join('')}</div>
@@ -145,8 +147,8 @@ function events(evs: SimEvent[]) {
     if (e.type === 'section') {
       net?.sendEvent(e.ev);
       const s = e.ev.section, n = s.label, k = e.ev.type; if (s.t !== me.timeline) continue;
-      const late = s.t === 1 && sim.sections.some((q) => q.id === s.id && q.t === 0 && q.integrity <= 0);
-      if (k === 'broken') { hud.msg(late ? `${n} is in het heden gebroken, dus ook hier. De route verandert volgende ronde.` : s.t ? `${n} gebroken. In de toekomst verandert de route volgende ronde.` : `${n} gebroken, ook in de toekomst. De route verandert volgende ronde.`, 4.5); sound.break_(); }
+      const f = first(), late = s.t !== f && sim.sections.some((q) => q.id === s.id && q.t === f && q.integrity <= 0), where = TRACK.past ? ['het heden', 'het verleden'] : ['het heden', 'de toekomst'];
+      if (k === 'broken') { hud.msg(late ? `${n} is in ${where[f]} gebroken, dus ook hier. De route verandert volgende ronde.` : s.t !== f ? `${n} gebroken. Alleen in ${where[s.t]} verandert de route volgende ronde.` : `${n} gebroken, ook in ${where[1 - f]}. De route verandert volgende ronde.`, 4.5); sound.break_(); }
       if (k === 'expired') { hud.msg(`${n} gebroken, maar de race eindigt voor het gevolg.`, 4); sound.break_(); }
       if (k === 'armed') hud.msg(`${n}: de tijdlijn schuift zodra de sectie leeg is.`);
       if (k === 'transition') { sound.break_(); hud.msg('De route verschuift.'); }
@@ -154,7 +156,7 @@ function events(evs: SimEvent[]) {
       continue;
     }
     if (e.car !== me) continue;
-    if (e.type === 'portal') { flash = 1; $('flash').style.setProperty('--fc', me.timeline ? '#8fe9ff' : '#ffc58a'); sound.portal(); look(me.timeline); shake = 0.5; }
+    if (e.type === 'portal') { flash = 1; $('flash').style.setProperty('--fc', me.timeline ? (TRACK.past ? '#ffe2a0' : '#8fe9ff') : '#ffc58a'); sound.portal(); if (TRACK.past && me.timeline) sound.whistle(); look(me.timeline); shake = 0.5; }
     if (e.type === 'wreck') { sound.break_(); sound.crash(16); shake = 1; hud.msg(me.body.heat >= 1 ? 'Motor oververhit' : 'Total loss', 2); }
     if (e.type === 'crash') { sound.crash(e.power); shake = Math.max(shake, Math.min(0.9, e.power * 0.05)); }
     if (e.type === 'land') { sound.land(e.power); shake = Math.max(shake, Math.min(0.8, e.power * 0.055)); }

@@ -12,6 +12,7 @@ export class Life {
   private uCars = { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, -999, 0)) }; private lanes: Lane[] = []; private flocks: { im: THREE.InstancedMesh; c: THREE.Vector3; r: number; t: Timeline }[] = [];
   private balloons: { g: THREE.Group; p: THREE.Vector3; k: number }[] = []; private air: { g: THREE.Group; rotor: THREE.Object3D[] }[] = []; private crowd: { x: number; z: number; t: Timeline; n: number }[] = []; private clusters: { im: THREE.InstancedMesh; c: THREE.Vector3 }[] = [];
   /** Hoe dicht de speler bij het publiek rijdt, 0 tot 1. Stuurt het gejuich. */ cheer = 0;
+  private fly = false;
   private hv = new THREE.Vector3(); private hx = new THREE.Vector3(); private set_ = false;
   /** Voor de spiegeling: op een telefoon blijven deze weg. */ get meshes(): THREE.Object3D[] { return [...this.clusters.map((c) => c.im), ...this.lanes.map((l) => l.im)]; }
   constructor(private sides: [THREE.Group, THREE.Group], private uni: { uTime: { value: number } }, private mobile: boolean) { seed = 21; }
@@ -36,8 +37,8 @@ export class Life {
   }
 
   /** Verkeer langs een lijn door de lucht. */
-  traffic(t: Timeline, pts: THREE.Vector3[], n: number, speed: number, cols: THREE.Color[], size = 1, spread = 3) {
-    const curve = new THREE.CatmullRomCurve3(pts), P = curve.getSpacedPoints(Math.max(60, pts.length * 8)), im = new THREE.InstancedMesh(pod(), new THREE.MeshBasicMaterial({ vertexColors: true }), n), at = new Float32Array(n), off = new Float32Array(n * 2); im.frustumCulled = false; im.scale.setScalar(1);
+  traffic(t: Timeline, pts: THREE.Vector3[], n: number, speed: number, cols: THREE.Color[], size = 1, spread = 3, geo = pod(), mat: THREE.Material = new THREE.MeshBasicMaterial({ vertexColors: true })) {
+    const curve = new THREE.CatmullRomCurve3(pts), P = curve.getSpacedPoints(Math.max(60, pts.length * 8)), im = new THREE.InstancedMesh(geo, mat, n), at = new Float32Array(n), off = new Float32Array(n * 2); im.frustumCulled = false; im.scale.setScalar(1);
     for (let i = 0; i < n; i++) { at[i] = (i + rnd() * 0.7) / n; off[i * 2] = (rnd() - 0.5) * spread; off[i * 2 + 1] = (rnd() - 0.5) * spread * 0.5; im.setColorAt(i, cols[i % cols.length]); } im.userData.size = size; this.sides[t].add(im); this.lanes.push({ im, pts: P, at, speed: speed / curve.getLength(), t, off });
   }
 
@@ -54,9 +55,10 @@ export class Life {
   }
 
   /** Camerahelikopter in het heden, zoeklichtdrones in de toekomst. Ze volgen de race. */
-  chase(red: number) {
+  chase(red: number, past?: { g: THREE.Group; prop: THREE.Object3D }) {
     const S = (c: number) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.35, metalness: 0.4 }), h = new THREE.Group(), body = new THREE.Mesh(new THREE.SphereGeometry(1.25, 14, 10).scale(1, 1, 1.75), S(red)), gl = new THREE.Mesh(new THREE.SphereGeometry(1.12, 12, 8).scale(1, 0.85, 1.2).translate(0, 0.18, 1), S(0x11181d)), tail = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.42, 5.4, 8).rotateX(Math.PI / 2).translate(0, 0.35, -4.2), S(red)), fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.7, 0.9).translate(0, 1, -6.7), S(0xe8e4da)), mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.8, 6).translate(0, 1.5, 0), S(0x333333)), blade = new THREE.Mesh(mergeGeometries([new THREE.BoxGeometry(11, 0.05, 0.32), new THREE.BoxGeometry(0.32, 0.05, 11)]), S(0x22262a)), tr = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.7, 0.16), S(0x22262a)); blade.position.y = 1.95; tr.position.set(0.2, 1.1, -6.8);
     for (const s of [-1, 1]) { const k = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.8, 6).rotateX(Math.PI / 2).translate(s * 1.05, -1.65, 0.2), S(0x333333)); h.add(k); } h.add(body, gl, tail, fin, mast, blade, tr); this.sides[0].add(h);
+    if (past) { this.sides[1].add(past.g); this.air = [{ g: h, rotor: [blade, tr] }, { g: past.g, rotor: [past.prop] }]; this.fly = true; return; }
     const d = new THREE.Group(), cy = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 1.7, 2.3) }); for (const [x, y, z] of [[0, 0, 0], [16, 6, -10], [-15, 4, 8]]) { const q = new THREE.Group(); q.position.set(x, y, z); q.add(new THREE.Mesh(new THREE.SphereGeometry(0.75, 12, 8).scale(1.3, 0.6, 1.3), S(0x1b222b)), new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.1, 6, 24).rotateX(Math.PI / 2), cy)); const cone = new THREE.Mesh(new THREE.ConeGeometry(6, 26, 20, 1, true).translate(0, -13.4, 0), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, vertexShader: 'varying float vH; void main(){ vH=uv.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying float vH; void main(){ gl_FragColor=vec4(vec3(.35,.75,1.)*vH*vH*.17,1.); }' })); cone.rotation.z = x * 0.012; q.add(cone); d.add(q); } this.sides[1].add(d);
     this.air = [{ g: h, rotor: [blade, tr] }, { g: d, rotor: [] }];
   }
@@ -71,7 +73,7 @@ export class Life {
     for (const b of this.balloons) b.g.position.set(b.p.x + Math.sin(T * 0.03 + b.k) * 40, b.p.y + Math.sin(T * 0.11 + b.k) * 7, b.p.z + Math.cos(T * 0.025 + b.k) * 30);
     const A = this.air[t], me = cars.reduce<THREE.Object3D | null>((a, c) => (c.visible && (!a || c.position.distanceToSquared(cam) < a.position.distanceToSquared(cam)) ? c : a), null); if (A && me) { // vooruit en opzij, zodat hij in beeld hangt
       this.d.copy(me.position).sub(cam).setY(0).normalize(); this.p.copy(me.position).addScaledVector(this.d, 62); this.p.x += this.d.z * (22 + Math.sin(T * 0.3) * 12); this.p.z -= this.d.x * (22 + Math.sin(T * 0.3) * 12); this.p.y += (t ? 20 : 19) + Math.sin(T * 0.7) * 2;
-      if (!this.set_ || this.hx.distanceTo(this.p) > 260) { this.hx.copy(this.p); this.set_ = true; } this.hv.copy(this.p).sub(this.hx); this.hx.addScaledVector(this.hv, 1 - Math.exp(-dt * 1.3)); A.g.position.copy(this.hx); const y = Math.atan2(me.position.x - this.hx.x, me.position.z - this.hx.z); A.g.rotation.set(0.12, t ? T * 0.2 : y + 0.9, 0, 'YXZ'); for (const r of A.rotor) r === A.rotor[0] ? (r.rotation.y += dt * 31) : (r.rotation.x += dt * 40);
+      if (!this.set_ || this.hx.distanceTo(this.p) > 260) { this.hx.copy(this.p); this.set_ = true; } this.hv.copy(this.p).sub(this.hx); this.hx.addScaledVector(this.hv, 1 - Math.exp(-dt * 1.3)); A.g.position.copy(this.hx); const y = Math.atan2(me.position.x - this.hx.x, me.position.z - this.hx.z); if (t && this.fly) A.g.rotation.set(0, Math.atan2(this.d.x, this.d.z), Math.sin(T * 0.7) * 0.18, 'YXZ'); else A.g.rotation.set(0.12, t ? T * 0.2 : y + 0.9, 0, 'YXZ'); for (const r of A.rotor) t ? (r.rotation.z += dt * 37) : r === A.rotor[0] ? (r.rotation.y += dt * 31) : (r.rotation.x += dt * 40);
     }
   }
 }

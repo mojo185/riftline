@@ -6,6 +6,7 @@ import { MARKERS, ROCKS, TREES, bendy, type Prop } from './scatter';
 import { blockers, portalIndex, portalPosts, type Car } from './sim';
 import { isOpen, type Section } from './sections';
 import { Life } from './life';
+import { Kit } from './kit';
 
 /** Licht en lucht per tijdlijn. */
 export interface Look { sun: THREE.Vector3; col: number; pow: number; env: number; bg: number; fog: number; dens: number; exp: number; head: number; noShadow?: boolean }
@@ -25,9 +26,10 @@ export class World {
   protected addLoose(l: Loose) { const k = Math.floor(l.x / 10) * 4096 + Math.floor(l.y / 10), g = this.loose.get(k); if (g) g.push(l); else this.loose.set(k, [l]); }
   group = new THREE.Group();
   sides: [THREE.Group, THREE.Group] = [new THREE.Group(), new THREE.Group()];
-  uni = { uFuture: { value: 0 }, uTime: { value: 0 } };
+  uni = { uFuture: { value: 0 }, uTime: { value: 0 }, uPast: { value: 0 } };
+  /** Race naar het verleden: kant 1 toont 1960 in plaats van de toekomst. */ protected past = !!TRACK.past;
   protected chunks: { mesh: [THREE.Mesh, THREE.Mesh]; c: THREE.Vector3; geo: [THREE.BufferGeometry[], THREE.BufferGeometry[]] }[] = [];
-  protected forests: { m: THREE.InstancedMesh; c: THREE.Vector3 }[] = [];
+  protected forests: { m: THREE.InstancedMesh; c: THREE.Vector3; all: number; few: number }[] = [];
   protected barriers = new Map<string, THREE.Group>();
   protected anchors = new Map<string, { root: THREE.Group; lines: THREE.Mesh[] }>();
   sky: [THREE.Texture, THREE.Texture] = [null!, null!];
@@ -53,7 +55,10 @@ export class World {
   reflect(_r: THREE.WebGLRenderer, _s: THREE.Scene, _c: THREE.PerspectiveCamera, _me: Car) {}
   /** Botst een wagen op puin dat een route verspert, dan is dit het puin. */
   protected rubble(k: number, n: number): THREE.Mesh { const src = this.rocks[(k + n) % 2], r = new THREE.Mesh(src.geometry, src.material); r.scale.setScalar(1.35 - n * 0.35); return r; }
-  constructor(protected q: Quality) { this.group.add(...this.sides); this.life = new Life(this.sides, this.uni, q.mobile); }
+  constructor(protected q: Quality) { this.group.add(...this.sides); this.life = new Life(this.sides, this.uni, q.mobile);
+    if (this.past) { this.steel.color.set(0x3f6f55); this.steel.metalness = 0.1; this.steel.roughness = 0.6; this.cyan.color.setRGB(0.92, 0.84, 0.64); this.look[1] = { sun: new THREE.Vector3(-0.42, 0.72, 0.55).normalize(), col: 0xfff0d2, pow: 5, env: 0.7, bg: 0.95, fog: 0xc9d8e2, dens: 0.00032, exp: 0.9, head: 0 }; }
+  }
+  protected white = new THREE.MeshStandardMaterial({ color: 0xbdb7a6, roughness: 0.85 });
 
   async load(renderer: THREE.WebGLRenderer, onStep: (f: number) => void) {
     const tl = new THREE.TextureLoader(); let done = 0; const total = 12;
@@ -110,7 +115,7 @@ export class World {
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aInfo; varying vec2 vInfo; varying vec3 vWp; varying vec3 vWn;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInfo = aInfo; vWp = (modelMatrix*vec4(position,1.)).xyz; vWn = normal;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec2 vInfo; varying vec3 vWp; varying vec3 vWn; uniform float uFuture, uTime;
+        varying vec2 vInfo; varying vec3 vWp; varying vec3 vWn; uniform float uFuture, uTime, uPast;
         ${Object.keys(t).map((k) => `uniform sampler2D t_${k};`).join('\n')}
         vec3 gBump; float gRough, vGlow;
         vec3 desat(vec3 c, float a){ return mix(vec3(dot(c,vec3(.3,.59,.11))), c, a); }`)
@@ -125,11 +130,13 @@ export class World {
         vec3 rf = texture2D(t_rock,q2.zy).rgb*bw.x + texture2D(t_rock,q2.xz).rgb*bw.y + texture2D(t_rock,q2.xy).rgb*bw.z;
         r = mix(r, r*rf*2.6, .55); r = mix(r, rf*1.05, farK*.6); r = desat(r,.42)*vec3(.98,.97,1.0)*(.92+.12*sin(vWp.y*.32+n3*9.)*(1.-smoothstep(120.,700.,dist)));
         r *= mix(vec3(1.), vec3(.30,.36,.46), uFuture); g = mix(g, vec3(.10,.12,.15)*(.6+n2), uFuture);
+        // Verleden: kaalgekapte, zongebleekte hellingen en vers grind
+        g = mix(g, desat(texture2D(t_ground, vWp.xz*.24).rgb,.35)*mix(vec3(2.3,1.72,.92), vec3(1.75,1.62,.72), smoothstep(.2,.5,n1+n3*.3)), uPast*.9); r = mix(r, r*vec3(1.5,1.32,1.08), uPast);
         float steep = smoothstep(.86,.70, N.y + (n2-.35)*.35);
         vec3 c = mix(g, r, steep);
         float rough = .95;
         vec3 rd = texture2D(t_road, vWp.xz*.19).rgb; rd = mix(rd, texture2D(t_road, vWp.xz*.043).rgb, farK*.6);
-        rd = mix(desat(rd,.55)*vec3(1.19,1.10,.99), desat(rd,.2)*vec3(.34,.38,.45), uFuture);
+        rd = mix(desat(rd,.55)*vec3(1.19,1.10,.99), desat(rd,.2)*vec3(.34,.38,.45), uFuture); rd = mix(rd, desat(rd,.4)*vec3(1.75,1.68,1.5), uPast);
         float rk = smoothstep(1.6, -1.1, vInfo.x + (n2-.35)*5. + (texture2D(t_road, vWp.xz*.09).g-.35)*4.);
         // Donkere wielsporen in het midden van de baan
         rd *= 1. - .22*smoothstep(-1.2,-3.2,vInfo.x)*(.6+.8*texture2D(t_road, vWp.xz*vec2(.02)).g);
@@ -140,7 +147,7 @@ export class World {
         float con = vInfo.y; vec3 cc = texture2D(t_concrete, vWp.xz*.13).rgb*bw.y + texture2D(t_concrete, vWp.xy*.11).rgb*bw.z + texture2D(t_concrete, vWp.zy*.11).rgb*bw.x;
         float slab = smoothstep(.02,.0,abs(fract(vWp.x/9.)-.5)-.488) * 1.; float lift = smoothstep(.0,.03,abs(fract(vWp.y/4.)-.5)-.47);
         cc *= (1.-.35*lift*(1.-bw.y))*mix(.62,1.1,smoothstep(.2,.55,texture2D(t_concrete, vec2(vWp.x*.045, vWp.y*.007)).g)); slab*=0.;
-        cc = mix(cc, rd*1.05, bw.y*.55*(1.-uFuture));
+        cc = mix(cc, rd*1.05, bw.y*.55*(1.-uFuture)*(1.-uPast)); cc = mix(cc, vec3(.40,.385,.34)*(.7+1.1*cc.g)*(1.-.18*lift), uPast);
         c = mix(c, cc*1.05, con); 
         // Water maakt de oever donker
         float wet = smoothstep(5.6,4.2,vWp.y); wet = max(wet, smoothstep(1.4,.2,abs(vWp.y-81.))*step(vWp.z,-430.)); c *= 1.-.45*wet;
@@ -171,7 +178,7 @@ export class World {
     const conc = (x: number, y: number, z: number, t: Timeline) => {
       const r = FIELD[t].road[Math.min(NY - 1, Math.max(0, Math.round((y - Y0) / CELL))) * NX + Math.min(NX - 1, Math.max(0, Math.round((x - X0) / CELL)))];
       if (x > 770 && x < 1085 && y > 958 && y < 1108 && z > 1536) return 1 - sstep(1055, 1085, x) - (1 - sstep(770, 800, x));
-      if (t === 1 && r < 0.5 && ((x > 845 && x < 1085 && y < 262 && y > 140) || (y < 395 && x < 410 && y > 100))) return 1 - sstep(-1.5, 0.5, r);
+      if (t === 1 && !this.past && r < 0.5 && ((x > 845 && x < 1085 && y < 262 && y > 140) || (y < 395 && x < 410 && y > 100))) return 1 - sstep(-1.5, 0.5, r);
       return 0;
     };
     for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) {
@@ -240,11 +247,13 @@ export class World {
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), qn = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
     for (const [k, l] of by) {
       const kind = +k.split('|')[0], keep = l.filter((_, i) => (i % 10) / 10 < this.q.trees); if (!keep.length) continue;
+      let few = keep.length; if (this.past) { const w = (t: Prop) => (bendy(t.kind, t.s) ? 0 : Math.abs(Math.sin(t.x * 12.9 + t.y * 78.2)) < 0.16 ? 1 : 2); keep.sort((a, b) => w(a) - w(b)); few = keep.filter((t) => w(t) < 2).length; this.cut.push(...keep.slice(few)); }
       const im = new THREE.InstancedMesh(geos[kind], mat, keep.length); im.castShadow = !this.q.mobile;
       keep.forEach((t, i) => { toW(t.x, t.y, t.z, p); im.setMatrixAt(i, m4.compose(p, qn.setFromAxisAngle(up, t.rot), sc.set(t.s * 1.15, t.s, t.s * 1.15))); if (bendy(t.kind, t.s)) this.addLoose({ x: t.x, y: t.y, z: t.z, at: [[im, i, m4.clone()]], t: 0, ax: new THREE.Vector3(), tree: true }); im.setColorAt(i, col.setHSL(0.13 + (t.rot % 1) * 0.06, 0.12, 0.62 + (t.s - 0.75) * 0.35)); });
-      (this.treeMats[0] = mat); im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone() }); this.group.add(im);
+      (this.treeMats[0] = mat); im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone(), all: keep.length, few }); this.group.add(im);
     }
   }
+  /** Bomen die in het verleden gekapt zijn. */ protected cut: Prop[] = [];
 
   /** Boommateriaal per tijdlijn; zonder tweede materiaal blijven de bomen gelijk. */ protected treeMats: THREE.Material[] = [];
   protected scatterRocks() {
@@ -289,7 +298,7 @@ export class World {
 
   protected dam() {
     const wall = [[0, -1.5], [0, 0.95], [0.12, 1.05], [0.6, 1.05], [0.7, 0.95], [0.7, -3.5]], strip = [[-0.03, 0.55], [-0.03, 0.66]];
-    for (const t of [0, 1] as Timeline[]) for (const s of [-1, 1]) this.along(3556, 3828, wall, t, this.conc, s, -0.1);
+    for (const t of [0, 1] as Timeline[]) for (const s of [-1, 1]) this.along(3556, 3828, wall, t, t && this.past ? this.white : this.conc, s, -0.1);
     for (const s of [-1, 1]) this.along(3560, 3824, strip, 1, this.cyan, s, -0.1);
     // Future: verlichte randen op het boomdek en de lage brug
     for (const [a, b] of [[790, 1165], [1868, 2060]]) for (const s of [-1, 1]) { this.along(a, b, [[0, -0.6], [0, 0.32], [0.3, 0.32], [0.3, -2.5]], 1, this.steel, s, 0.5); this.along(a, b, [[-0.02, 0.12], [-0.02, 0.2]], 1, this.cyan, s, 0.5); }
@@ -297,12 +306,12 @@ export class World {
     for (let st = 3575; st < 3825; st += 25) { const i = Math.round((st / main.to) * (main.n - 1)), o = main.wP[i] / 2 + 0.3, x = main.x[i] - main.ty[i] * -o, y = main.y[i] + main.tx[i] * -o, yaw = Math.atan2(main.ty[i], main.tx[i]);
       for (const t of [0, 1] as Timeline[]) { const g = new THREE.Group(); toW(x, y, zAt(main, i, t), g.position); g.rotation.y = yaw; const po = this.box(0.14, 5, 0.14, t ? this.steel : this.rust); po.position.y = 2.5; g.add(po); const la = this.box(0.18, 0.07, 1.6, t ? this.cyan : this.steel); la.position.set(0, 5, -0.6); g.add(la); this.sides[t].add(g); } }
     // Energieringen op de dalzijde
-    for (const x of [860, 905, 950, 995]) { const g = new THREE.Group(); toW(x, 1062, 1557, g.position); g.rotation.x = -0.5; const r1 = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.7, 10, 40), this.steel), r2 = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.13, 6, 40), this.cyan), r3 = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.1, 6, 30), this.cyan), d = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 2, 36).rotateX(Math.PI / 2), this.steel); d.position.z = -1.4; g.add(r1, r2, r3, d); this.sides[1].add(g); }
+    for (const x of this.past ? [] : [860, 905, 950, 995]) { const g = new THREE.Group(); toW(x, 1062, 1557, g.position); g.rotation.x = -0.5; const r1 = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.7, 10, 40), this.steel), r2 = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.13, 6, 40), this.cyan), r3 = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.1, 6, 30), this.cyan), d = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 2, 36).rotateX(Math.PI / 2), this.steel); d.position.z = -1.4; g.add(r1, r2, r3, d); this.sides[1].add(g); }
   }
   protected box(x: number, y: number, z: number, m: THREE.Material) { const b = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), m); b.castShadow = b.receiveShadow = true; return b; }
 
   protected portals() {
-    const mat = (t: Timeline) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...this.uni, uCol: { value: t ? new THREE.Color(1.5, 0.85, 0.35) : new THREE.Color(0.2, 1.25, 1.8) } },
+    const mat = (t: Timeline) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...this.uni, uCol: { value: t ? (this.past ? new THREE.Color(0.35, 1.0, 1.25) : new THREE.Color(1.5, 0.85, 0.35)) : this.past ? new THREE.Color(1.7, 1.05, 0.3) : new THREE.Color(0.2, 1.25, 1.8) } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
       fragmentShader: `varying vec2 vUv; uniform float uTime; uniform vec3 uCol; float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
         void main(){ vec2 p=vUv*2.-1.; float r=length(p*vec2(1.,.92)); float a=atan(p.y,p.x); float f=n(vec2(a*2.+uTime*.6, r*5.-uTime*1.8))*.6+n(p*7.+uTime)*.4; float rim=smoothstep(.55,1.,r); float al=mix(.16+.35*f*f, .9, rim*f+rim*.35); vec3 c=uCol*(.35+f*1.1+rim*1.5); gl_FragColor=vec4(c,al*smoothstep(1.42,1.0,r)); }` });
@@ -312,7 +321,7 @@ export class World {
       for (const s of [-1, 1]) { const c = this.box(0.85, 6.2, 1.5, fm); c.position.set(s * 3.6, 2.8, 0); g.add(c); const l = this.box(0.08, 5, 0.3, t ? this.amber : this.cyan); l.position.set(s * 3.15, 2.7, 0); g.add(l); const b = this.box(0.5, 0.9, 20, this.conc); b.position.set(s * 3.75, 0.25, 0); g.add(b); }
       const top = this.box(8.6, 0.9, 1.7, fm); top.position.y = 6.1; g.add(top); const tl = this.box(6.2, 0.08, 0.3, t ? this.amber : this.cyan); tl.position.y = 5.6; g.add(tl);
       const sw = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 5.7), mat(t)); sw.position.y = 2.75; g.add(sw);
-      const sg = label(t ? 'PRESENT' : 'FUTURE', t ? '#ffb45a' : '#6fe6ff'); sg.position.set(0, 7.4, -0.9); sg.rotation.y = Math.PI; g.add(sg);
+      const sg = label(t ? 'PRESENT' : this.past ? 'PAST' : 'FUTURE', t ? '#ffb45a' : this.past ? '#ffd98a' : '#6fe6ff'); sg.position.set(0, 7.4, -0.9); sg.rotation.y = Math.PI; g.add(sg);
       this.sides[t].add(g); void portalPosts;
     }
   }
@@ -322,7 +331,7 @@ export class World {
       const i = Math.round((st / main.to) * (main.n - 1)), g = new THREE.Group(), hw = wAt(main, i, t) / 2 + 1.2 + w; toW(main.x[i], main.y[i], zAt(main, i, t), g.position); g.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i]));
       const m = t ? this.steel : this.rust;
       for (const s of [-1, 1]) { const c = this.box(0.9, 8.6, 0.9, m); c.position.set(s * hw, 4, 0); c.rotation.z = s * 0.10; g.add(c); const c2 = this.box(0.25, 7.6, 0.25, t ? this.cyan : this.wood); c2.position.set(s * (hw - 0.7), 4, 0); c2.rotation.z = s * 0.10; g.add(c2); }
-      const b = this.box(hw * 2 - 0.4, 1.5, 0.8, m); b.position.y = 8; g.add(b); if (!st) { const l = label(`RIFTLINE  ·  ${TRACK.name.toUpperCase()}`, t ? '#6fe6ff' : '#f3e3cc', 14); l.position.set(0, 8.02, -0.45); l.rotation.y = Math.PI; g.add(l); }
+      const b = this.box(hw * 2 - 0.4, 1.5, 0.8, m); b.position.y = 8; g.add(b); if (!st) { const l = label(`RIFTLINE  ·  ${TRACK.name.toUpperCase()}`, t && !this.past ? '#6fe6ff' : '#f3e3cc', 14); l.position.set(0, 8.02, -0.45); l.rotation.y = Math.PI; g.add(l); }
       this.sides[t].add(g);
     }
     // Finishlijn
@@ -341,17 +350,17 @@ export class World {
     const cols = [0x7a3a24, 0x2f4a58, 0x6d6a5e, 0x4c5a3a];
     [[352, 930, 0.2], [340, 912, 0.3], [160, 740, 1.4], [300, 640, 0.1], [312, 655, 0.9]].forEach(([x, y, r], k) => { const c = new THREE.Group(), mm = new THREE.MeshStandardMaterial({ color: cols[k % 4], roughness: 0.75, metalness: 0.3 }); const b = this.box(2.5, 2.6, 6.1, mm); b.position.y = 1.2; c.add(b); for (let q = -2.8; q < 3; q += 0.4) for (const s of [-1, 1]) { const rb = this.box(0.05, 2.3, 0.14, mm); rb.position.set(s * 1.27, 1.2, q); c.add(rb); } put(c, x, y, 0, -0.1, r); });
     const win = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.9, 1.05, 1.15) });
-    [[1300, 960, 14, 9, 24, 0.5], [1255, 1010, 12, 14, 12, 0.2], [1395, 905, 10, 7, 20, 0.9], [345, 925, 12, 6, 18, 0.2], [700, 1010, 11, 12, 16, 0.1]].forEach(([x, y, w, h, d, r]) => { const g = new THREE.Group(), b = this.box(w, h + 6, d, this.conc); b.position.y = h / 2 - 3; g.add(b); for (let f = 2; f < h - 1; f += 3) { for (const s of [-1, 1]) { const l = this.box(0.12, 0.9, d * 0.86, this.steel); l.position.set((s * w) / 2, f, 0); g.add(l); const q = this.box(0.14, 0.45, d * 0.3, win); q.position.set((s * w) / 2, f, (s * d) / (f % 2 ? 5 : -6)); g.add(q); } } const e = this.box(w + 0.6, 0.5, d + 0.6, this.steel); e.position.y = h; g.add(e); put(g, x, y, 1, 0, r); });
+    [[1300, 960, 14, 9, 24, 0.5], [1255, 1010, 12, 14, 12, 0.2], [1395, 905, 10, 7, 20, 0.9], [345, 925, 12, 6, 18, 0.2], [700, 1010, 11, 12, 16, 0.1]].slice(this.past ? 9 : 0).forEach(([x, y, w, h, d, r]) => { const g = new THREE.Group(), b = this.box(w, h + 6, d, this.conc); b.position.y = h / 2 - 3; g.add(b); for (let f = 2; f < h - 1; f += 3) { for (const s of [-1, 1]) { const l = this.box(0.12, 0.9, d * 0.86, this.steel); l.position.set((s * w) / 2, f, 0); g.add(l); const q = this.box(0.14, 0.45, d * 0.3, win); q.position.set((s * w) / 2, f, (s * d) / (f % 2 ? 5 : -6)); g.add(q); } } const e = this.box(w + 0.6, 0.5, d + 0.6, this.steel); e.position.y = h; g.add(e); put(g, x, y, 1, 0, r); });
     // Ruïne van de zagerij (Present)
     for (const [x, y, r, w, h] of [[1316, 872, 0.9, 9, 2.6], [1296, 925, 0.7, 12, 3.4], [1225, 935, 0.4, 8, 2.1], [1180, 985, 0.5, 10, 2.8]]) { if (FIELD[0].road[Math.round((y - Y0) / 2) * NX + Math.round((x - X0) / 2)] < 2) continue; const b = this.box(w, h + 1, 0.6, this.conc); put(b, x, y, 0, h / 2 - 0.5, r); }
     const ch = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.9, 24, 14), this.conc); ch.castShadow = true; put(ch, 1290, 950, 2, 11);
     // Bochtborden bij de twee haarspelden
-    for (const [st, side] of [[1524, 1], [4086, -1], [1373, -1], [2728, 1], [3018, -1]]) for (const t of [0, 1] as Timeline[]) for (let k = -2; k <= 2; k++) { const i = Math.round(((st + k * 6 + 4) / main.to) * (main.n - 1)), o = side * (wAt(main, i, t) / 2 + 3), x = main.x[i] - main.ty[i] * o, y = main.y[i] + main.tx[i] * o, s = chevron(side > 0 ? -1 : 1, t); toW(x, y, height(x, y, t) + 1.2, s.position); s.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + side * 0.5; this.sides[t].add(s); }
+    for (const [st, side] of [[1524, 1], [4086, -1], [1373, -1], [2728, 1], [3018, -1]]) for (const t of [0, 1] as Timeline[]) for (let k = -2; k <= 2; k++) { const i = Math.round(((st + k * 6 + 4) / main.to) * (main.n - 1)), o = side * (wAt(main, i, t) / 2 + 3), x = main.x[i] - main.ty[i] * o, y = main.y[i] + main.tx[i] * o, s = chevron(side > 0 ? -1 : 1, t, this.past); toW(x, y, height(x, y, t) + 1.2, s.position); s.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + side * 0.5; this.sides[t].add(s); }
   }
 
   /** Ankers en puin voor de drie secties. */
   buildSections(secs: Section[]) {
-    for (const [, g] of this.barriers) g.removeFromParent(); this.barriers.clear();
+    for (const [, g] of this.barriers) g.removeFromParent(); this.barriers.clear(); for (const [, g] of this.spans) g.forEach((q) => q.removeFromParent()); this.spans.clear();
     for (const [, a] of this.anchors) { a.root.removeFromParent(); a.lines.forEach((l) => l.removeFromParent()); } this.anchors.clear();
     const e = new THREE.Euler();
     for (const s of secs) {
@@ -361,16 +370,17 @@ export class World {
           for (let n = 0; n < 2; n++) { const r = this.rubble(k, n); r.scale.multiplyScalar(f); toW(b[0] + n * 0.7 * f, b[1] - n * 0.8 * f, z - 0.2 + n * 0.7 * f, r.position); r.setRotationFromEuler(e.set(k * 1.3, k * 2.1 + n, n)); r.castShadow = r.receiveShadow = true; g.add(r); }
           if (ed === s.X) { const l = this.box(0.14, 1.5, 0.14, this.amber); toW(b[0], b[1], z + 1.5, l.position); g.add(l); } });
         // Smalle brug: geen losse obstakels, maar een verzakt dek met losse planken en waarschuwingspalen
+        if (ed === s.X && TRACK.side[ed.id].worn) { const k = ed.id + t; if (!this.spanCache.has(k)) this.spanCache.set(k, [this.trestle(ed, t, false), this.trestle(ed, t, true)]); const sp = this.spanCache.get(k)!; this.sides[t].add(...sp); this.spans.set(k, sp); }
         if (ed === s.X && TRACK.side[ed.id].worn) for (let i = 8; i < ed.n - 8; i += 3) { const o = Math.sin(i * 12.9) * ed.wP[i] * 0.42, x = ed.x[i] - ed.ty[i] * o, y = ed.y[i] + ed.tx[i] * o, p = this.box(0.35, 0.07, 2.2, t ? this.steel : this.wood); toW(x, y, height(x, y, t) + 0.06, p.position); p.rotation.set(Math.sin(i * 3.1) * 0.05, yawToW(Math.atan2(ed.ty[i], ed.tx[i])) + 1.57 + Math.sin(i * 7.7) * 0.6, 0); g.add(p); if (i % 12 === 8) for (const q of [-1, 1]) { const w = (q * ed.wP[i]) / 2, u = ed.x[i] - ed.ty[i] * w, v = ed.y[i] + ed.tx[i] * w, l = this.box(0.12, 1.1, 0.12, this.amber); toW(u, v, height(u, v, t) + 0.5, l.position); g.add(l); } }
         this.sides[t].add(g); this.barriers.set(ed.id + t, g);
       }
       // Hetzelfde bouwwerk in beide tijden; in de toekomst oud, verstevigd en verlicht
       const root = (() => {
         const g = new THREE.Group(); toW(s.ax, s.ay, height(s.ax, s.ay, t), g.position);
-        const m = s.id === 'S10' ? this.rust : this.wood, h = s.id === 'S10' ? 11 : 7.5, body = new THREE.Group(); body.name = 'body'; g.add(body);
+        const m = t && this.past ? new THREE.MeshStandardMaterial({ color: s.id === 'S10' ? 0xc2452a : 0xb98a50, roughness: 0.8 }) : s.id === 'S10' ? this.rust : this.wood, h = s.id === 'S10' ? 11 : 7.5, body = new THREE.Group(); body.name = 'body'; g.add(body);
         for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) { const p = this.box(0.32, h, 0.32, m); p.position.set(x, h / 2 - 0.4, z); body.add(p); } for (let q = 1.4; q < h; q += 1.9) { const b = this.box(1.6, 0.2, 1.6, m); b.position.y = q; body.add(b); const d = this.box(0.14, 2.2, 0.14, m); d.position.set(0.62, q + 0.9, 0); d.rotation.x = 0.7; body.add(d); }
         const cap = this.box(2.6, 0.6, 2.6, t ? this.steel : this.conc); cap.position.y = h - 0.4; body.add(cap); const ft = this.box(2.4, 0.9, 2.4, this.conc); ft.position.y = 0.05; g.add(ft);
-        const cl = this.box(1.75, 0.5, 1.75, new THREE.MeshStandardMaterial({ color: 0xb08a2e, roughness: 0.45, metalness: 0.7 })); cl.position.y = 1.0; cl.name = 'clamp'; body.add(cl); if (t) { for (let q = 2.3; q < h; q += 1.9) { const j = this.box(1.72, 0.42, 1.72, this.steel); j.position.y = q; body.add(j); } const l = this.box(0.1, h - 2, 1.32, this.cyan); l.position.y = h / 2; body.add(l); }
+        const cl = this.box(1.75, 0.5, 1.75, new THREE.MeshStandardMaterial({ color: 0xb08a2e, roughness: 0.45, metalness: 0.7 })); cl.position.y = 1.0; cl.name = 'clamp'; body.add(cl); if (t && !this.past) { for (let q = 2.3; q < h; q += 1.9) { const j = this.box(1.72, 0.42, 1.72, this.steel); j.position.y = q; body.add(j); } const l = this.box(0.1, h - 2, 1.32, this.cyan); l.position.y = h / 2; body.add(l); }
         this.sides[t].add(g); return g;
       })();
       // Riftlijnen tussen de gebroken steun en de zijroute die gaat verdwijnen
@@ -380,10 +390,27 @@ export class World {
     }
     this.syncSections(secs, 0);
   }
+  private spans = new Map<string, [THREE.Group, THREE.Group]>(); private spanCache = new Map<string, [THREE.Group, THREE.Group]>();
+  /** Vakwerkbrug op de smalle route, heel of gebroken. Alleen beeld: het dek volgt het wegdek, en gebroken blijft het midden vrij. */
+  private trestle(e: (typeof main), t: Timeline, broken: boolean) {
+    const g = new THREE.Group(), fut = t === 1 && !this.past, K = new Kit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: fut ? 0.5 : 0.88, metalness: fut ? 0.35 : 0 }), !this.q.mobile), L = new Kit(this.cyan, false);
+    const [beam, plank, pale] = fut ? [0x3a4654, 0x66727f, 0x8a98a8] : t ? [0xb8844a, 0xd2a263, 0xe0b679] : [0x5f5142, 0x7d6d5a, 0x92816b], rn = (k: number) => { const v = Math.sin(k * 127.1 + 3.7) * 43758.5; return v - Math.floor(v); };
+    const i0 = Math.round(e.n * 0.2), i1 = Math.round(e.n * 0.8), at = (i: number, o: number, h: number) => [e.x[i] - e.ty[i] * o - 900, zAt(e, i, t) - 1490 + h, 650 - e.y[i] - e.tx[i] * o], hw = (i: number) => wAt(e, i, t) / 2 + 0.55, bay = Math.max(2, Math.round(5 / e.step)), H = 5.4;
+    // Dek van losse planken
+    for (let s = i0 * e.step, k = 0; s < i1 * e.step; s += 0.62, k++) { const f = s / e.step, i = Math.floor(f), u = f - i, a = at(i, 0, 0), b = at(i + 1, 0, 0), yaw = Math.atan2(-(b[2] - a[2]), b[0] - a[0]), p = [0, 1, 2].map((q) => a[q] + (b[q] - a[q]) * u), gone = broken && rn(k) < 0.34, w = 2 * hw(i); if (gone) { K.box(p[0], p[1] + 0.03, p[2], 0.6, w, 0.06, yaw, 0x14110e); continue; } K.box(p[0], p[1] + 0.05 + (broken ? rn(k + 9) * 0.05 : 0), p[2], 0.55, w + (rn(k + 5) - 0.5) * 0.5, 0.12, yaw + (broken ? (rn(k + 2) - 0.5) * 0.16 : (rn(k + 2) - 0.5) * 0.02), rn(k + 1) < 0.5 ? plank : pale, Math.asin((b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]))); }
+    for (const sd of [-1, 1]) { let n = 0; for (let i = i0; i < i1; i += bay, n++) {
+      const j = Math.min(i1, i + bay), o = sd * hw(i), q = sd * hw(j), fall = (k: number) => (broken && (sd < 0 ? rn(k) < 0.75 : rn(k + 40) < 0.4) ? 0.75 + rn(k + 7) * 0.5 : 0), A = fall(n), B = fall(n + 1), top = (i_: number, o_: number, a: number) => at(i_, o_ + sd * Math.sin(a) * H, Math.cos(a) * H);
+      K.beam(at(i, o, 0.1), at(j, q, 0.1), 0.42, beam, 0.7); if (fut) L.beam(at(i, o - sd * 0.24, 0.32), at(j, q - sd * 0.24, 0.32), 0.07, 0xffffff); // langsligger
+      K.beam(at(i, o, -0.4), top(i, o, A), 0.34, beam); K.beam(at(i, o + sd * 0.3, 0), at(i, o + sd * 2.6, -8), 0.4, beam); K.beam(at(i, o + sd * 1.2, -3.4), at(j, q + sd * 2.3, -7), 0.22, beam); K.beam(at(i, o + sd * 0.05, 1.05), at(j, q + sd * 0.05, 1.05), 0.14, pale);
+      if (!broken || (!A && !B)) { K.beam(top(i, o, 0), top(j, q, 0), 0.34, beam); if (fut) L.beam(top(i, o - sd * 0.2, 0), top(j, q - sd * 0.2, 0), 0.07, 0xffffff); n % 2 ? K.beam(at(i, o, 0.4), top(j, q, 0), 0.22, plank) : K.beam(top(i, o, 0), at(j, q, 0.4), 0.22, plank); } else if (rn(n + 60) < 0.7) K.beam(top(i, o, A), at(j, q + sd * (1.5 + rn(n) * 2), -0.6), 0.24, plank);
+      if (sd > 0 && (!broken || n % 4 === 3)) { K.beam(top(i, o, 0), at(i, -hw(i), H), 0.3, beam); for (const s2 of [-1, 1]) K.beam(at(i, s2 * hw(i), H - 1.3), at(i, s2 * (hw(i) - 1.5), H), 0.18, plank); }
+    } }
+    K.build(g); L.build(g); return g;
+  }
   syncSections(secs: Section[], dt: number) {
     for (const s of secs) {
       const mv = s.state === 'EFFECT_TRANSITION' ? Math.min(1, s.timer / 3.5) : 1;
-      for (const ed of [s.X, s.Y]) { const g = this.barriers.get(ed.id + s.t); if (!g) continue; const shut = !isOpen(ed, secs, s.t); g.visible = shut; g.position.y = shut && s.state === 'EFFECT_TRANSITION' && ed === s.X ? (1 - mv) * 14 : 0; }
+      for (const ed of [s.X, s.Y]) { const g = this.barriers.get(ed.id + s.t); if (!g) continue; const shut = !isOpen(ed, secs, s.t); g.visible = shut; const sp = this.spans.get(ed.id + s.t); if (sp) { sp[0].visible = !shut; sp[1].visible = shut; } g.position.y = shut && s.state === 'EFFECT_TRANSITION' && ed === s.X ? (1 - mv) * 14 : 0; }
       const a = this.anchors.get(s.id + s.t)!, broken = s.integrity <= 0;
       { const b = a.root.getObjectByName('body')!; b.rotation.x += ((broken ? 1.18 : (100 - s.integrity) * 0.0012) - b.rotation.x) * Math.min(1, dt * 1.8 + (dt ? 0 : 1)); }
       const on = s.state === 'DESTRUCTION_PENDING' || s.state === 'EFFECT_ARMED';
@@ -408,12 +435,13 @@ export class World {
   }
 
   update(cam: THREE.Vector3, t: Timeline, dt: number) {
-    this.uni.uTime.value += dt; this.uni.uFuture.value = t;
+    this.uni.uTime.value += dt; this.uni.uFuture.value = this.past ? 0 : t; this.uni.uPast.value = this.past ? t : 0;
     this.sides[0].visible = t === 0; this.sides[1].visible = t === 1;
     this.life.update(cam, t, dt, this.cars);
     const k = this.q.lod;
     for (const c of this.chunks) { const d = c.c.distanceTo(cam), l = d < 190 * k ? 0 : d < 420 * k ? 1 : d < 900 * k ? 2 : 3; c.mesh[t].geometry = c.geo[t][l]; }
     for (const f of this.forests) if (this.treeMats[1]) f.m.material = this.treeMats[t];
+    if (this.past) for (const f of this.forests) f.m.count = t ? f.few : f.all;
     for (const f of this.forests) f.m.visible = f.c.distanceTo(cam) < (this.q.mobile ? 620 : 1300);
   }
 }
@@ -423,8 +451,8 @@ export function label(txt: string, color: string, w = 6) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return new THREE.Mesh(new THREE.PlaneGeometry(w, w / 8), new THREE.MeshBasicMaterial({ map: t, transparent: true, color: new THREE.Color(1.5, 1.5, 1.5) }));
 }
 const chevCache = new Map<string, THREE.Material>();
-function chevron(dir: number, t: Timeline) {
-  const k = `${dir}${t}`; let m = chevCache.get(k);
-  if (!m) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d')!; x.fillStyle = t ? '#0c1418' : '#c9b48a'; x.fillRect(0, 0, 128, 128); x.strokeStyle = t ? '#62e4ff' : '#8f2d12'; x.lineWidth = 22; x.beginPath(); x.moveTo(64 - dir * 26, 20); x.lineTo(64 + dir * 26, 64); x.lineTo(64 - dir * 26, 108); x.stroke(); const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; m = t ? new THREE.MeshBasicMaterial({ map: tx, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ map: tx, roughness: 0.9, side: THREE.DoubleSide }); chevCache.set(k, m); }
+function chevron(dir: number, t: Timeline, past: boolean) {
+  const k = `${dir}${t}${past}`; let m = chevCache.get(k);
+  if (!m) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d')!; x.fillStyle = t ? (past ? '#f1ead8' : '#0c1418') : '#c9b48a'; x.fillRect(0, 0, 128, 128); x.strokeStyle = t ? (past ? '#c8231a' : '#62e4ff') : '#8f2d12'; x.lineWidth = 22; x.beginPath(); x.moveTo(64 - dir * 26, 20); x.lineTo(64 + dir * 26, 64); x.lineTo(64 - dir * 26, 108); x.stroke(); const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; m = t && !past ? new THREE.MeshBasicMaterial({ map: tx, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ map: tx, roughness: 0.9, side: THREE.DoubleSide }); chevCache.set(k, m); }
   const p = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), m); p.castShadow = true; return p;
 }

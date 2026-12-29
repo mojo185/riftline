@@ -47,6 +47,8 @@ describe('wederkerige destructie', () => {
       for (let k = 0; k < 2600; k++) { r.prevStation = r.station; r.station += 3.5; if (r.station >= LAP) { r.station -= LAP; r.prevStation = -1; r.lap++; } stepSections(s, [r], 3, 0.1); } return ([0, 1] as Timeline[]).map((t) => s.find((q) => q.id === 'S6' && q.t === t)!.config); };
     expect(go(0)).toEqual(['B', 'B']); expect(go(1)).toEqual(['A', 'B']);
   });
+  it('keert de rollen om in een race naar het verleden', () => { useTrack('past'); const hit = (from: Timeline) => { const s = createSections(); hurt(s, s.find((q) => q.id === 'S4' && q.t === from)!, 100); return ([0, 1] as Timeline[]).map((t) => s.find((q) => q.id === 'S4' && q.t === t)!.integrity); };
+    const past = hit(1), now = hit(0); useTrack('dual'); expect(past).toEqual([0, 0]); expect(now).toEqual([0, 100]); }, 30000);
   it('doet niets in de laatste ronde', () => { expect(run(3).log).toEqual(['expired@3']); });
   it('wacht met de overgang zolang er een voertuig in de sectie staat', () => {
     const s = createSections().filter((q) => q.t === 0), sec = s[1]; sec.integrity = 0; sec.highestLapAL = 1;
@@ -110,7 +112,7 @@ describe('Neon Divide', () => {
 
 describe('een verstoorde zijroute', () => {
   afterAll(() => useTrack('dual'));
-  it.each(['dual', 'neon'] as const)('blijft op %s altijd berijdbaar, voor elke wagen en in elke tijdlijn', (id) => {
+  it.each(['dual', 'neon', 'past'] as const)('blijft op %s altijd berijdbaar, voor elke wagen en in elke tijdlijn', (id) => {
     useTrack(id);
     for (const d of TRACK.sections) for (const t of [0, 1] as Timeline[]) for (const cls of ['buggy', 'truck'] as const) {
       const s = new Sim(3, null, 5), c = s.cars[0], e = edgeById.get(d.X)!, q = s.sections.find((z) => z.id === d.id && z.t === t)!; s.cars.length = 1; Object.assign(q, { config: 'B', state: 'EFFECT_APPLIED', integrity: 0 }); expect(isOpen(e, s.sections, t)).toBe(false); expect(canPass(e, s.sections, t)).toBe(true);

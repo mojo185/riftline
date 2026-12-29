@@ -1,6 +1,6 @@
 # RIFTLINE
 
-Offroad racegame in de browser. Twee banen (Dual Peaks en Neon Divide), elk in twee tijdlijnen: Present en Future. Portals brengen je naar de andere tijdlijn. Elk breekbaar bouwwerk staat in beide tijden. Wat in het heden breekt, is ook in de toekomst stuk; wat in de toekomst breekt, laat het heden heel. De route verandert in de volgende ronde.
+Offroad racegame in de browser. Drie races, elk met twee tijden: Dual Peaks en Neon Divide van heden naar toekomst, en Dual Peaks 1960 van heden naar verleden. Portals brengen je naar de andere tijdlijn. Elk breekbaar bouwwerk staat in beide tijden. Wat in de vroegste tijd breekt, is ook in de latere tijd stuk, andersom niet. De route verandert in de volgende ronde.
 
 Speel op https://mojo185.github.io/riftline/
 
@@ -34,7 +34,7 @@ npm run build
 
 De rijtechniek (`src/body.ts`), de deuken (`src/dents.ts`) en de tempobewaker (`src/pace.ts`) komen uit [Dustbreak](https://github.com/mojo185/dustbreak).
 
-Een baan is een `TrackDef` (`src/trackdata.ts` voor Dual Peaks, `src/neondata.ts` voor Neon Divide) met een eigen wereld (`src/world.ts` met `src/dualworld.ts`, en `src/neonworld.ts`). `src/sim.ts`, `src/track.ts`, `src/terrain.ts` en `src/sections.ts` bevatten de spelregels en draaien zonder beeld. De rest tekent, klinkt en leest de besturing. De modellen en texturen komen uit `tools/` (Blender). Elke push naar `main` test, bouwt en publiceert de game.
+Een baan is een `TrackDef` (`src/trackdata.ts` voor Dual Peaks, `src/neondata.ts` voor Neon Divide) met een eigen wereld (`src/world.ts` met `src/dualworld.ts` en `src/pastworld.ts`, en `src/neonworld.ts`). `src/sim.ts`, `src/track.ts`, `src/terrain.ts` en `src/sections.ts` bevatten de spelregels en draaien zonder beeld. De rest tekent, klinkt en leest de besturing. De modellen en texturen komen uit `tools/` (Blender). Elke push naar `main` test, bouwt en publiceert de game.
 
 ## Herkomst
 

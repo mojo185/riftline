@@ -100,7 +100,7 @@ export class Fleet {
       v.wheels.forEach((w, k) => { const n = b.wheels.find((u) => u.front === w.w.front && u.x > 0 === w.w.x > 0)!; w.spin.rotation.x = n.spin; if (w.w.front) w.o.rotation.y = -st; w.o.position.y = b.ride + 0.13 - ch.L + n.comp; w.o.visible = !(v.lost & (1 << k)); });
       for (const w of v.flames) { w.visible = b.boosting && !br; w.scale.set(1, 1, (c.spec.id === 'truck' ? 1.5 : 1.1) * (0.7 + Math.random() * 0.6)); }
       const f = Math.abs(b.speed); v.tail.emissiveIntensity = b.wrecked ? 0 : c.input.brake > 0 || c.input.hand ? 5 : 0.9;
-      const wet = TRACK.city || (c.z < 1494.5 && c.timeline === 0); v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
+      const wet = TRACK.city || (c.z < 1494.5 && (c.timeline === 0 || !!TRACK.past)); v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
     });
     for (let i = this.debris.length - 1; i >= 0; i--) { // losse wielen en scherven
       const d = this.debris[i]; d.t -= dt; d.o.visible = d.tl === tl; if (d.t < 0) { d.o.removeFromParent(); this.debris.splice(i, 1); continue; }

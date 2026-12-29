@@ -38,7 +38,7 @@ export const NS = S;
 const between = (s: number, a: string, b: string) => s >= S[a] && s < S[b];
 
 export const NEON: TrackDef = {
-  id: 'neon', name: 'Neon Divide', blurb: 'Natte havenstad bij dag, neonstad bij nacht.', lap,
+  id: 'neon', name: 'Neon Divide', blurb: 'Van natte havenstad naar neonnacht.', lap,
   main: P.map((p) => [p[0], S[p[0]], p[1], p[2], p[3], p[4], p[5], p[6]]),
   side: {
     // Onderste parkeerlaag / smalle magneetbaan
