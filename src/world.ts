@@ -39,10 +39,10 @@ export class World {
   readonly cyan = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 1.7, 2.3) });
   readonly amber = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.0, 0.25) });
 
-  /** Present: laag, warm licht door ochtendnevel. Future: koeler en later op de dag. */
+  /** Present: laag, warm licht door ochtendnevel. Future: poolnacht met maan en noorderlicht. */
   look: [Look, Look] = [
     { sun: new THREE.Vector3(0.61, 0.44, 0.66).normalize(), col: 0xffd9a8, pow: 4.2, env: 0.62, bg: 0.8, fog: 0xb7b9b4, dens: 0.00052, exp: 0.92, head: 0 },
-    { sun: new THREE.Vector3(0.74, 0.36, 0.55).normalize(), col: 0xffb98c, pow: 3.6, env: 0.6, bg: 0.72, fog: 0x8f8da0, dens: 0.0007, exp: 0.95, head: 0 },
+    { sun: new THREE.Vector3(0.74, 0.42, 0.55).normalize(), col: 0xb4ccff, pow: 3.2, env: 1.7, bg: 0.95, fog: 0x1b2f49, dens: 0.0008, exp: 1.12, head: 1 },
   ];
   /** Wagens in beeld; verre wagens hoeven niet in de spiegel. */ cars: THREE.Object3D[] = [];
   /** 0 = buiten, 1 = onder een dak. */ indoor = 0;
@@ -67,7 +67,12 @@ export class World {
     rocks.scene.updateMatrixWorld(true);
     rocks.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) this.rocks.push(o as THREE.Mesh); });
     this.rocks.sort((a, b) => a.name.localeCompare(b.name)); // boulder_02, boulder_04, cliff
-    for (const r of this.rocks) { r.geometry.applyMatrix4(r.matrixWorld); const m = r.material as THREE.MeshStandardMaterial; m.color.set(0x8493ad); m.roughness = 1; m.metalness = 0; }
+    for (const r of this.rocks) { r.geometry.applyMatrix4(r.matrixWorld); const m = r.material as THREE.MeshStandardMaterial; m.color.set(0x8493ad); m.roughness = 1; m.metalness = 0; m.onBeforeCompile = (s) => { Object.assign(s.uniforms, this.uni); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        vUp = normalize(mat3(instanceMatrix)*normal).y;
+        #else
+        vUp = normalize(mat3(modelMatrix)*normal).y;
+        #endif`); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vUp; uniform float uFuture;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb*.4, vec3(.62,.72,.86), smoothstep(.35,.7,vUp+diffuseColor.g*.3)), uFuture);'); }; }
     this.conc = this.boxMapped(concrete, 0.14);
     const tm = this.terrainMaterial({ ground, groundN, road, roadN, rock, rockN, concrete });
     this.terrain(tm); this.outer(tm);
@@ -105,27 +110,30 @@ export class World {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
         varying vec2 vInfo; varying vec3 vWp; varying vec3 vWn; uniform float uFuture, uTime;
         ${Object.keys(t).map((k) => `uniform sampler2D t_${k};`).join('\n')}
-        vec3 gBump; float gRough;
+        vec3 gBump; float gRough, vGlow;
         vec3 desat(vec3 c, float a){ return mix(vec3(dot(c,vec3(.3,.59,.11))), c, a); }`)
         .replace('#include <map_fragment>', `
         vec3 N = normalize(vWn); float dist = length(vWp - cameraPosition);
         float n1 = texture2D(t_ground, vWp.xz*.0113).g, n2 = texture2D(t_rock, vWp.xz*.031).g, n3 = texture2D(t_road, vWp.xz*.0041).g;
         float farK = smoothstep(25., 160., dist);
         vec3 g = texture2D(t_ground, vWp.xz*.24).rgb; g = mix(g, texture2D(t_ground, vWp.xz*.031).rgb, farK*.75);
-        g = desat(g,.75) * mix(vec3(.62,.74,.46), vec3(1.12,1.02,.86), smoothstep(.12,.42,n1)) * 1.12;
+        g = desat(g,.75) * mix(vec3(.62,.74,.46), vec3(1.12,1.02,.86), smoothstep(.12,.42,n1)) * mix(vec3(1.02,1.24,.86), vec3(1.), uFuture);
         vec3 bw = pow(abs(N), vec3(5.)); bw /= bw.x+bw.y+bw.z; vec3 q = vWp*.085, q2 = vWp*.013;
         vec3 r = texture2D(t_rock,q.zy).rgb*bw.x + texture2D(t_rock,q.xz).rgb*bw.y + texture2D(t_rock,q.xy).rgb*bw.z;
         vec3 rf = texture2D(t_rock,q2.zy).rgb*bw.x + texture2D(t_rock,q2.xz).rgb*bw.y + texture2D(t_rock,q2.xy).rgb*bw.z;
         r = mix(r, r*rf*2.6, .55); r = mix(r, rf*1.05, farK*.6); r = desat(r,.42)*vec3(.98,.97,1.0)*(.92+.12*sin(vWp.y*.32+n3*9.)*(1.-smoothstep(120.,700.,dist)));
+        r *= mix(vec3(1.), vec3(.30,.36,.46), uFuture); g = mix(g, vec3(.10,.12,.15)*(.6+n2), uFuture);
         float steep = smoothstep(.86,.70, N.y + (n2-.35)*.35);
         vec3 c = mix(g, r, steep);
         float rough = .95;
         vec3 rd = texture2D(t_road, vWp.xz*.19).rgb; rd = mix(rd, texture2D(t_road, vWp.xz*.043).rgb, farK*.6);
-        rd = mix(desat(rd,.55)*vec3(1.06,.98,.88), desat(rd,.25)*vec3(.74,.78,.84), uFuture)*1.12;
+        rd = mix(desat(rd,.55)*vec3(1.19,1.10,.99), desat(rd,.2)*vec3(.34,.38,.45), uFuture);
         float rk = smoothstep(1.6, -1.1, vInfo.x + (n2-.35)*5. + (texture2D(t_road, vWp.xz*.09).g-.35)*4.);
         // Donkere wielsporen in het midden van de baan
         rd *= 1. - .22*smoothstep(-1.2,-3.2,vInfo.x)*(.6+.8*texture2D(t_road, vWp.xz*vec2(.02)).g);
-        c = mix(c, rd, rk);
+        // Toekomst: alles buiten de weg ligt onder sneeuw, behalve steile wanden
+        float ice = uFuture*smoothstep(.60,.80, N.y + (n1-.3)*.30 + (n2-.35)*.45); vec3 snow = vec3(.62,.72,.86)*(.86+.35*n1+.25*(n2-.35)); c = mix(c, snow, ice);
+        c = mix(c, rd, rk); c = mix(c, snow, uFuture*(1.-vInfo.y)*rk*smoothstep(.50,.62,n3*.55+n1*.45+smoothstep(-2.,0.,vInfo.x)*.12)*.55);
         // Dam en betonnen delen
         float con = vInfo.y; vec3 cc = texture2D(t_concrete, vWp.xz*.13).rgb*bw.y + texture2D(t_concrete, vWp.xy*.11).rgb*bw.z + texture2D(t_concrete, vWp.zy*.11).rgb*bw.x;
         float slab = smoothstep(.02,.0,abs(fract(vWp.x/9.)-.5)-.488) * 1.; float lift = smoothstep(.0,.03,abs(fract(vWp.y/4.)-.5)-.47);
@@ -134,14 +142,15 @@ export class World {
         c = mix(c, cc*1.05, con); 
         // Water maakt de oever donker
         float wet = smoothstep(5.6,4.2,vWp.y); wet = max(wet, smoothstep(1.4,.2,abs(vWp.y-81.))*step(vWp.z,-430.)); c *= 1.-.45*wet;
-        rough = mix(rough,.5,wet*.8); rough = mix(rough, .42+.3*n1, uFuture*max(rk*.8,con*bw.y));
+        rough = mix(rough,.5,wet*.8); rough = mix(rough, .44+.35*n1, uFuture*max(rk*.9,con*bw.y)); rough = mix(rough, .7, ice*(1.-rk)); vGlow = uFuture*exp(-abs(vInfo.x+.1)*.75);
         // Sneeuw op de toppen
         float sn = smoothstep(214., 262., vWp.y + (n1-.3)*90.)*smoothstep(.55,.8,N.y+(n2-.35)*.3); c = mix(c, vec3(.80,.85,.92), sn);
         gRough = rough; diffuseColor.rgb = c;
         vec3 a1 = texture2D(t_groundN, vWp.xz*.24).xyz*2.-1., a2 = texture2D(t_roadN, vWp.xz*.19).xyz*2.-1., a3 = (texture2D(t_rockN,q.zy).xyz*bw.x+texture2D(t_rockN,q.xz).xyz*bw.y+texture2D(t_rockN,q.xy).xyz*bw.z)*2.-1.;
-        vec3 a = mix(mix(a1,a3*1.5,steep), a2, rk); a = mix(a, vec3(0.,0.,1.), max(con*.8,sn)); a.xy *= 1.-.7*farK;
+        vec3 a = mix(mix(a1,a3*1.5,steep), a2, rk); a = mix(a, vec3(0.,0.,1.), max(con*.8,sn)); a.xy *= (1.-.7*farK)*(1.-uFuture*mix(.45,.6,rk));
         vec3 T = normalize(vec3(1.,0.,0.)-N*N.x), B = normalize(cross(T,N)); gBump = normalize(N + (T*a.x + B*a.y)*.9);`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vGlow*vec3(.05,.55,.80)*(.10+diffuseColor.rgb);')
         .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix*vec4(gBump,0.)).xyz);');
     };
     return m;
@@ -231,10 +240,11 @@ export class World {
       const kind = +k.split('|')[0], keep = l.filter((_, i) => (i % 10) / 10 < this.q.trees); if (!keep.length) continue;
       const im = new THREE.InstancedMesh(geos[kind], mat, keep.length); im.castShadow = !this.q.mobile;
       keep.forEach((t, i) => { toW(t.x, t.y, t.z, p); im.setMatrixAt(i, m4.compose(p, qn.setFromAxisAngle(up, t.rot), sc.set(t.s * 1.15, t.s, t.s * 1.15))); if (bendy(t.kind, t.s)) this.addLoose({ x: t.x, y: t.y, z: t.z, at: [[im, i, m4.clone()]], t: 0, ax: new THREE.Vector3(), tree: true }); im.setColorAt(i, col.setHSL(0.13 + (t.rot % 1) * 0.06, 0.12, 0.62 + (t.s - 0.75) * 0.35)); });
-      im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone() }); this.group.add(im);
+      (this.treeMats[0] = mat); im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone() }); this.group.add(im);
     }
   }
 
+  /** Boommateriaal per tijdlijn; zonder tweede materiaal blijven de bomen gelijk. */ protected treeMats: THREE.Material[] = [];
   protected scatterRocks() {
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), CS = 300, by = new Map<string, Prop[]>();
     for (const r of ROCKS) { const k = `${r.kind}|${Math.floor(r.x / CS)}|${Math.floor(r.y / CS)}`; const l = by.get(k); if (l) l.push(r); else by.set(k, [r]); }
@@ -257,8 +267,9 @@ export class World {
     const mat = new THREE.MeshStandardMaterial({ color: 0x0c1d20, roughness: 0.16, metalness: 0, transparent: true, opacity: 0.9 });
     mat.onBeforeCompile = (s) => { Object.assign(s.uniforms, this.uni); s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= .5;');
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp=(modelMatrix*vec4(position,1.)).xyz;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform float uTime;\nfloat wv(vec2 p){ return sin(p.x*1.1+uTime*1.2)*.5+sin(p.y*1.7-uTime*1.5+p.x*.6)*.35+sin((p.x+p.y)*3.1+uTime*2.3)*.18+sin((p.x*.8-p.y)*5.3-uTime*2.9)*.1; }')
-        .replace('#include <normal_fragment_maps>', 'float wf = .10/(1.+length(vWp-cameraPosition)*.012); vec2 wp=vWp.xz; float w0=wv(wp); normal = normalize((viewMatrix*vec4(normalize(vec3((w0-wv(wp+vec2(.2,0.)))*wf*3., 1., (w0-wv(wp+vec2(0.,.2)))*wf*3.)),0.)).xyz);'); };
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform float uTime, uFuture;\nfloat wv(vec2 p){ return sin(p.x*1.1+uTime*1.2)*.5+sin(p.y*1.7-uTime*1.5+p.x*.6)*.35+sin((p.x+p.y)*3.1+uTime*2.3)*.18+sin((p.x*.8-p.y)*5.3-uTime*2.9)*.1; }')
+        .replace('#include <map_fragment>', '#include <map_fragment>\n{ vec2 q=vWp.xz*.05; float k=abs(sin(q.x*1.7+sin(q.y*2.3)*1.4)+sin(q.y*1.9-sin(q.x*1.3)*1.7)); float d=.5+.5*sin(q.x*.31+sin(q.y*.47)*2.); diffuseColor=mix(diffuseColor, vec4(mix(vec3(.16,.27,.36),vec3(.48,.60,.72),d*.7+.5*smoothstep(.07,.0,k)),1.), uFuture); }').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness,.3,uFuture);')
+        .replace('#include <normal_fragment_maps>', 'float wf = (1.-uFuture*.93)*.10/(1.+length(vWp-cameraPosition)*.012); vec2 wp=vWp.xz; float w0=wv(wp); normal = normalize((viewMatrix*vec4(normalize(vec3((w0-wv(wp+vec2(.2,0.)))*wf*3., 1., (w0-wv(wp+vec2(0.,.2)))*wf*3.)),0.)).xyz);'); };
     const lake = new THREE.Mesh(new THREE.PlaneGeometry(620, 290).rotateX(-Math.PI / 2), mat); toW(900, 1236, 1571, lake.position); this.group.add(lake);
     const pts: number[] = [], ix: number[] = []; let prev: number[] | null = null; const line: number[][] = [];
     const R = [[930, 960], [960, 800], [920, 640], [965, 480], [935, 340], [965, 250], [965, 165], [990, 0], [1000, -100]];
@@ -390,6 +401,7 @@ export class World {
     this.sides[0].visible = t === 0; this.sides[1].visible = t === 1;
     const k = this.q.lod;
     for (const c of this.chunks) { const d = c.c.distanceTo(cam), l = d < 190 * k ? 0 : d < 420 * k ? 1 : d < 900 * k ? 2 : 3; c.mesh[t].geometry = c.geo[t][l]; }
+    for (const f of this.forests) if (this.treeMats[1]) f.m.material = this.treeMats[t];
     for (const f of this.forests) f.m.visible = f.c.distanceTo(cam) < (this.q.mobile ? 620 : 1300);
   }
 }

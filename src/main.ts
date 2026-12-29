@@ -4,6 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import './style.css';
+import { DualWorld } from './dualworld';
 import { World, toW, type Quality } from './world';
 import { NeonWorld } from './neonworld';
 import { Fleet } from './cars';
@@ -24,7 +25,7 @@ document.body.classList.toggle('touch', coarse);
 const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('gl'), antialias: coarse, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
-let world = new World(Q); const fleet = new Fleet(), fx = new Fx(Q.particles), sound = new Sound(), ctl = new Controls($('touch')), hud = new Hud();
+let world: World = new World(Q); const fleet = new Fleet(), fx = new Fx(Q.particles), sound = new Sound(), ctl = new Controls($('touch')), hud = new Hud();
 const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
 const R = coarse ? 42 : 70; Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 420 });
 /** Koplampen van de speler, alleen aan in het donker. */
@@ -34,7 +35,7 @@ scene.add(roofLight, head, head.target, fleet.group, fx.points, fx.sparks, sun, 
 
 let shown: Timeline = 0;
 function look(t: Timeline) {
-  shown = t; const l = world.look[t]; head.visible = l.head > 0; sun.castShadow = !l.noShadow; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
+  if (shown !== t) fx.clear(); shown = t; const l = world.look[t]; head.visible = l.head > 0; sun.castShadow = !l.noShadow; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
   sun.color.set(l.col); sun.intensity = l.pow; (scene.fog as THREE.FogExp2).color.set(l.fog); (scene.fog as THREE.FogExp2).density = l.dens; renderer.toneMappingExposure = l.exp;
 }
 
@@ -55,7 +56,7 @@ function loadTrack(id: TrackId): Promise<void> {
   if (busy) return busy.then(() => loadTrack(id)); if (ready && TRACK.id === id) return Promise.resolve();
   const L = $('load'), bar = L.querySelector('i') as HTMLElement; L.hidden = false; L.style.opacity = '1'; bar.style.width = '4%'; $('loadt').textContent = `${DEFS[id].name} laden`; ready = false;
   return (busy = (async () => {
-    await new Promise((r) => setTimeout(r, 60)); if (world.group.parent) world.dispose(); useTrack(id); world = id === 'neon' ? new NeonWorld(Q) : new World(Q);
+    await new Promise((r) => setTimeout(r, 60)); if (world.group.parent) world.dispose(); useTrack(id); world = id === 'neon' ? new NeonWorld(Q) : new DualWorld(Q);
     await Promise.all([world.load(renderer, (f) => (bar.style.width = `${4 + f * 86}%`)), fleet.views.length ? null : fleet.load()]); scene.add(world.group);
     setup(); camera(0); world.sides.forEach((s) => (s.visible = true)); look(1); await renderer.compileAsync(scene, cam); look(0); await renderer.compileAsync(scene, cam); world.update(cam.position, 0, 0);
     ready = true; last = performance.now(); L.style.opacity = '0'; setTimeout(() => { if (ready) L.hidden = true; }, 450);

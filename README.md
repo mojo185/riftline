@@ -34,7 +34,7 @@ npm run build
 
 De rijtechniek (`src/body.ts`), de deuken (`src/dents.ts`) en de tempobewaker (`src/pace.ts`) komen uit [Dustbreak](https://github.com/mojo185/dustbreak).
 
-Een baan is een `TrackDef` (`src/trackdata.ts` voor Dual Peaks, `src/neondata.ts` voor Neon Divide) met een eigen wereld (`src/world.ts`, `src/neonworld.ts`). `src/sim.ts`, `src/track.ts`, `src/terrain.ts` en `src/sections.ts` bevatten de spelregels en draaien zonder beeld. De rest tekent, klinkt en leest de besturing. De modellen en texturen komen uit `tools/` (Blender). Elke push naar `main` test, bouwt en publiceert de game.
+Een baan is een `TrackDef` (`src/trackdata.ts` voor Dual Peaks, `src/neondata.ts` voor Neon Divide) met een eigen wereld (`src/world.ts` met `src/dualworld.ts`, en `src/neonworld.ts`). `src/sim.ts`, `src/track.ts`, `src/terrain.ts` en `src/sections.ts` bevatten de spelregels en draaien zonder beeld. De rest tekent, klinkt en leest de besturing. De modellen en texturen komen uit `tools/` (Blender). Elke push naar `main` test, bouwt en publiceert de game.
 
 ## Herkomst
 

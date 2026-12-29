@@ -5,7 +5,7 @@ import { TRACK, roughAt, type Timeline } from './track';
 import { toW } from './world';
 import type { Fleet } from './cars';
 
-const DUST: [number[], number[]] = [[0.60, 0.50, 0.38], [0.46, 0.50, 0.55]];
+const DUST: [number[], number[]] = [[0.60, 0.50, 0.38], [0.42, 0.50, 0.62]];
 export class Fx {
   points: THREE.Points; sparks: THREE.Points;
   private n: number; private i = 0; private pos: Float32Array; private vel: Float32Array; private dat: Float32Array; private col: Float32Array; private life: Float32Array;
@@ -18,7 +18,7 @@ export class Fx {
     this.mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uH: { value: 800 } },
       vertexShader: 'attribute vec3 aD; attribute vec3 aC; varying vec3 vD; varying vec3 vC; uniform float uH; void main(){ vD=aD; vC=aC; vec4 m=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*m; gl_PointSize = aD.y<=0. ? 0. : min(uH*.55, aD.x*uH*projectionMatrix[1][1]*.5/max(.5,-m.z)); vD.y*=smoothstep(1.2,5.,-m.z); }',
       fragmentShader: `varying vec3 vD; varying vec3 vC; float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
-        void main(){ vec2 p=gl_PointCoord*2.-1.; float r=length(p); float f=n(p*2.2+vD.z*37.)*.6+n(p*5.+vD.z*91.)*.4; float a=smoothstep(1.,.15,r+(f-.5)*.9)*vD.y; if(a<.004) discard; gl_FragColor=vec4(vC*(.82+.36*f-.18*p.y),a); #include <tonemapping_fragment>
+        void main(){ vec2 p=gl_PointCoord*2.-1.; float r=length(p); float f=n(p*2.2+vD.z*37.)*.6+n(p*5.+vD.z*91.)*.4; float a=smoothstep(1.,.15,r+(f-.5)*.9)*smoothstep(1.,.65,r)*vD.y; if(a<.004) discard; gl_FragColor=vec4(vC*(.82+.36*f-.18*p.y),a); #include <tonemapping_fragment>
         #include <colorspace_fragment>
         }`.replace('#include <tonemapping', '\n#include <tonemapping') });
     this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 5;
@@ -26,6 +26,7 @@ export class Fx {
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(this.sp, 3));
     this.sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: new THREE.Color(4, 1.9, 0.6), size: 0.09, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); this.sparks.frustumCulled = false; this.sp.fill(-9999);
   }
+  /** Stof van de andere tijdlijn blijft niet hangen na een portal. */ clear() { this.life.fill(0); for (let k = 0; k < this.n; k++) this.dat[k * 3 + 1] = 0; }
   resize(h: number) { this.mat.uniforms.uH.value = h; }
   private emit(p: THREE.Vector3, vx: number, vy: number, vz: number, size: number, life: number, alpha: number, c: number[]) {
     const k = (this.i = (this.i + 1) % this.n), a = k * 3; this.pos[a] = p.x; this.pos[a + 1] = p.y; this.pos[a + 2] = p.z; this.vel[a] = vx; this.vel[a + 1] = vy; this.vel[a + 2] = vz;
