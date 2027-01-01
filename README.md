@@ -1,6 +1,6 @@
 # RIFTLINE
 
-Offroad racegame in de browser. Drie races, elk met twee tijden: Dual Peaks en Neon Divide van heden naar toekomst, en Dual Peaks 1960 van heden naar verleden. Portals brengen je naar de andere tijdlijn. Elk breekbaar bouwwerk staat in beide tijden. Wat in de vroegste tijd breekt, is ook in de latere tijd stuk, andersom niet. De route verandert in de volgende ronde.
+Offroad racegame in de browser. Drie races, elk met twee tijden: Dual Peaks en Neon Divide van heden naar toekomst, en Dual Peaks 1960 van heden naar verleden. Door scheuren in de baan rijd je de andere tijd in, en een tweede scheur brengt je altijd terug naar het heden. Onderweg flits je soms even door het heden. Elk breekbaar bouwwerk staat in beide tijden. Wat in de vroegste tijd breekt, is ook in de latere tijd stuk, andersom niet. De route verandert in de volgende ronde.
 
 Speel op https://mojo185.github.io/riftline/
 

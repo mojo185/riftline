@@ -43,7 +43,7 @@ export class NeonWorld extends World {
     this.kits = [0, 1].map(() => [new Kit(conc), new Kit(std({ roughness: 0.5, metalness: 0.45 })), new Kit(this.glowMat, false), new Kit(this.signMat, false, true)]);
     this.roads(); this.garage(); this.harbour(); this.works(); this.bridge(); this.square(); this.buildings(); this.skyline(); this.arrows(); this.bustle();
     this.kits.forEach((k, t) => k.forEach((q) => q.build(this.sides[t]))); onStep(0.8);
-    this.ground(); this.deck(); this.sea(); this.props(); this.portals(); this.summit(); this.rainfall(); onStep(1);
+    this.ground(); this.deck(); this.sea(); this.props(); this.summit(); this.rainfall(); onStep(1);
   }
   protected rubble(k: number, n: number) { const m = new THREE.Mesh(new THREE.BoxGeometry(2.3 - n * 0.7, 1.5 - n * 0.4, 1.4), k % 3 && !n ? this.conc : this.rust); return m; }
 
@@ -264,11 +264,10 @@ export class NeonWorld extends World {
     this.fans.push(...people.filter((_, i) => !this.q.mobile || i % 2 === 0).map((q) => ({ x: q.x, y: q.y, z: q.z, yaw: q.r, t: q.t })));
   }
 
-  /** Portaalborden boven de weg, ruim voor elke keuze. */
+  /** Borden boven de weg, ruim voor elke keuze. */
   private arrows() {
     for (const t of [0, 1] as Timeline[]) { const [, std, lit, sg] = this.kits[t], gate = (st: number, L: number, R: number, cl: number, cr: number) => { const p = this.at(st, t), w = wAt(main, p.i, t) / 2 + WALL + 0.3, f = [Math.cos(p.yaw), -Math.sin(p.yaw)], l = [-Math.sin(p.yaw), -Math.cos(p.yaw)], q = (b: number, h: number, a = 0) => [p.x + l[0] * b + f[0] * a, p.y + h, p.z + l[1] * b + f[1] * a]; for (const s of [-1, 1]) std.beam(q(s * w, -0.5), q(s * w, 8.4), 0.5, t ? 0x2a303c : 0x82888a); std.beam(q(-w, 8.2), q(w, 8.2), 0.5, t ? 0x2a303c : 0x82888a); for (const [s, n, c] of [[1, L, cl], [-1, R, cr]]) { const b = q(s * w * 0.48, 7.2); std.box(b[0], b[1], b[2], 0.2, w * 0.86, 2.1, p.yaw, t ? 0x0c0f18 : n === 11 || n === 10 ? 0x14394a : 0x1d4e7a); const k = q(s * w * 0.48, 7.2, -0.13); this.sign(sg, n, k[0], k[1], k[2], w * 0.8, w * 0.17, p.yaw + Math.PI, glow(c, t ? 2.6 : 1.4)); } if (t) lit.beam(q(-w, 8.55), q(w, 8.55), 0.12, glow(CY, 2.4)); };
-      for (const p of PORTALS) gate(p.from - 55, t ? 6 : 5, t ? 9 : 11, t ? CY : 0xf2eee6, t ? AM : CY); gate(NS.N1 - 30, t ? 6 : 13, t ? 2 : 13, t ? CY : 0xf2eee6, t ? MG : 0xf2eee6); }
-    // In Future wijst het rechterbord terug naar het heden.
+      if (!t) for (const p of PORTALS) gate(p.from - 55, 5, 11, 0xf2eee6, CY); gate(NS.N1 - 30, t ? 6 : 13, t ? 2 : 13, t ? CY : 0xf2eee6, t ? MG : 0xf2eee6); }
   }
 
   // --- Stad --------------------------------------------------------------------
@@ -379,8 +378,10 @@ export class NeonWorld extends World {
     this.rain = new THREE.LineSegments(g, m); this.rain.frustumCulled = false; this.group.add(this.rain);
   }
   update(cam: THREE.Vector3, t: Timeline, dt: number) {
-    super.update(cam, t, dt); this.rainU.uCam.value.copy(cam); const x = cam.x + 900, y = 650 - cam.z, in_ = t === 0 && cam.y < Y(1498.4) && !seaAt(x, y) ? 1 : 0; this.indoor += (in_ - this.indoor) * (dt ? 1 - Math.exp(-dt * 5) : 1); this.rainU.uA.value = (t ? 0.42 : 0.07) * (1 - this.indoor);
+    super.update(cam, t, dt); this.rainU.uCam.value.copy(cam); const x = cam.x + 900, y = 650 - cam.z, in_ = t === 0 && cam.y < Y(1498.4) && !seaAt(x, y) ? 1 : 0; this.indoor += (in_ - this.indoor) * (dt ? 1 - Math.exp(-dt * 5) : 1); this.wet(t);
   }
+  private wet(t: Timeline) { this.rainU.uA.value = (t ? 0.42 : 0.07) * (1 - this.indoor); }
+  view(cam: THREE.Vector3, t: Timeline, through = false) { super.view(cam, t, through); this.ref.uRefK.value = through ? 0 : 1; if (this.rain) this.wet(t); }
 }
 
 /** Letterkaart: links twee kolommen liggend, rechts twee rijen staand. */

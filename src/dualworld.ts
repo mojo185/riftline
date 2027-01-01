@@ -190,7 +190,8 @@ export class DualWorld extends World {
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { ...this.uni, ...this.snowU }, vertexShader: 'varying float vA; uniform float uTime,uH; uniform vec3 uCam; void main(){ vec3 B=vec3(46.,24.,46.); vec3 p=position*B+vec3(4.,-2.6-2.*fract(position.x*91.),2.)*uTime; p.x+=sin(uTime*1.3+position.z*40.)*.7; p=mod(p-uCam,B)-B*.5+uCam; vec4 q=viewMatrix*vec4(p,1.); vA=smoothstep(1.,4.,-q.z)*smoothstep(24.,14.,-q.z); gl_Position=projectionMatrix*q; gl_PointSize=min(9.,uH*.05/max(.5,-q.z)); }', fragmentShader: 'varying float vA; void main(){ float r=length(gl_PointCoord*2.-1.); gl_FragColor=vec4(.62,.72,.86,vA*.75*smoothstep(1.,.3,r)); }' });
     this.snow = new THREE.Points(g, m); this.snow.frustumCulled = false; this.snow.renderOrder = 6; this.sides[1].add(this.snow);
   }
-  update(cam: THREE.Vector3, t: Timeline, dt: number) { super.update(cam, t, dt); if (!t) for (const m of this.mills) m.rotation.z = this.uni.uTime.value * 1.1 + m.userData.k; const g = this.q.mobile ? 85 : 150; for (const f of this.tufts) { f.m.material = this.tuftM[t]; f.m.visible = f.c.distanceTo(cam) < g; } this.snowU.uCam.value.copy(cam); this.snowU.uH.value = innerHeight * Math.min(devicePixelRatio, 1.75); }
+  view(cam: THREE.Vector3, t: Timeline, through = false) { super.view(cam, t, through); const g = this.q.mobile ? 85 : 150; for (const f of this.tufts) { f.m.material = this.tuftM[t]; f.m.visible = f.c.distanceTo(cam) < g; } }
+  update(cam: THREE.Vector3, t: Timeline, dt: number) { super.update(cam, t, dt); if (!t) for (const m of this.mills) m.rotation.z = this.uni.uTime.value * 1.1 + m.userData.k; this.snowU.uCam.value.copy(cam); this.snowU.uH.value = innerHeight * Math.min(devicePixelRatio, 1.75); }
   reflect(_r: THREE.WebGLRenderer, _s: THREE.Scene, _c: THREE.PerspectiveCamera, _me: Car) {}
 }
 

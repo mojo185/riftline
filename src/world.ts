@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PORTALS, TRACK, edgeById, main, wAt, zAt, type Timeline } from './track';
+import { TRACK, main, wAt, zAt, type Timeline } from './track';
 import { CELL, FIELD, NX, NY, X0, Y0, fbm, height, ridged, river, sstep } from './terrain';
 import { MARKERS, ROCKS, TREES, bendy, type Prop } from './scatter';
-import { blockers, portalIndex, portalPosts, type Car } from './sim';
+import { blockers, type Car } from './sim';
 import { isOpen, type Section } from './sections';
 import { Life } from './life';
 import { Kit } from './kit';
@@ -49,7 +49,7 @@ export class World {
   ];
   /** Wagens in beeld; verre wagens hoeven niet in de spiegel. */ cars: THREE.Object3D[] = [];
   /** 0 = buiten, 1 = onder een dak. */ indoor = 0;
-  protected life = new Life(this.sides, this.uni, false); get cheer() { return this.life.cheer; }
+  protected life = new Life(this.sides, this.uni, false); /** Klein spul dat op een telefoon niet door een scheur getekend wordt. */ get extras() { return this.life.meshes; } get cheer() { return this.life.cheer; }
   dispose() { this.group.removeFromParent(); this.group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); for (const q of Array.isArray(m.material) ? m.material : [m.material]) { for (const v of Object.values(q)) if (v instanceof THREE.Texture) v.dispose(); q.dispose(); } }); this.sky.forEach((t) => t?.dispose()); this.env.forEach((t) => t?.dispose()); }
   /** Spiegelbeeld voor nat wegdek; alleen in de stad. */
   reflect(_r: THREE.WebGLRenderer, _s: THREE.Scene, _c: THREE.PerspectiveCamera, _me: Car) {}
@@ -83,7 +83,7 @@ export class World {
     this.conc = this.boxMapped(concrete, 0.14);
     const tm = this.terrainMaterial({ ground, groundN, road, roadN, rock, rockN, concrete });
     this.terrain(tm); this.outer(tm);
-    this.trees(trees); this.scatterRocks(); this.markers(); this.water(); this.dam(); this.portals(); this.summit(); this.landmarks();
+    this.trees(trees); this.scatterRocks(); this.markers(); this.water(); this.dam(); this.summit(); this.landmarks();
     onStep(1);
   }
 
@@ -310,22 +310,6 @@ export class World {
   }
   protected box(x: number, y: number, z: number, m: THREE.Material) { const b = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), m); b.castShadow = b.receiveShadow = true; return b; }
 
-  protected portals() {
-    const mat = (t: Timeline) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...this.uni, uCol: { value: t ? (this.past ? new THREE.Color(0.35, 1.0, 1.25) : new THREE.Color(1.5, 0.85, 0.35)) : this.past ? new THREE.Color(1.7, 1.05, 0.3) : new THREE.Color(0.2, 1.25, 1.8) } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: `varying vec2 vUv; uniform float uTime; uniform vec3 uCol; float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
-        void main(){ vec2 p=vUv*2.-1.; float r=length(p*vec2(1.,.92)); float a=atan(p.y,p.x); float f=n(vec2(a*2.+uTime*.6, r*5.-uTime*1.8))*.6+n(p*7.+uTime)*.4; float rim=smoothstep(.55,1.,r); float al=mix(.16+.35*f*f, .9, rim*f+rim*.35); vec3 c=uCol*(.35+f*1.1+rim*1.5); gl_FragColor=vec4(c,al*smoothstep(1.42,1.0,r)); }` });
-    for (const p of PORTALS) for (const t of [0, 1] as Timeline[]) {
-      const e = edgeById.get(p.id)!, i = portalIndex(p.id), g = new THREE.Group(); toW(e.x[i], e.y[i], zAt(e, i, t), g.position); g.rotation.y = yawToW(Math.atan2(e.ty[i], e.tx[i]));
-      const fm = t ? this.steel : this.conc;
-      for (const s of [-1, 1]) { const c = this.box(0.85, 6.2, 1.5, fm); c.position.set(s * 3.6, 2.8, 0); g.add(c); const l = this.box(0.08, 5, 0.3, t ? this.amber : this.cyan); l.position.set(s * 3.15, 2.7, 0); g.add(l); const b = this.box(0.5, 0.9, 20, this.conc); b.position.set(s * 3.75, 0.25, 0); g.add(b); }
-      const top = this.box(8.6, 0.9, 1.7, fm); top.position.y = 6.1; g.add(top); const tl = this.box(6.2, 0.08, 0.3, t ? this.amber : this.cyan); tl.position.y = 5.6; g.add(tl);
-      const sw = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 5.7), mat(t)); sw.position.y = 2.75; g.add(sw);
-      const sg = label(t ? 'PRESENT' : this.past ? 'PAST' : 'FUTURE', t ? '#ffb45a' : this.past ? '#ffd98a' : '#6fe6ff'); sg.position.set(0, 7.4, -0.9); sg.rotation.y = Math.PI; g.add(sg);
-      this.sides[t].add(g); void portalPosts;
-    }
-  }
-
   protected summit() {
     for (const t of [0, 1] as Timeline[]) for (const [st, w] of [[0, 0], [main.to - 28, 0]]) {
       const i = Math.round((st / main.to) * (main.n - 1)), g = new THREE.Group(), hw = wAt(main, i, t) / 2 + 1.2 + w; toW(main.x[i], main.y[i], zAt(main, i, t), g.position); g.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i]));
@@ -434,15 +418,12 @@ export class World {
       l.t += dt * (l.tree ? 2.2 : 4.5); this.pose(l, Math.min(1, l.t * l.t) * 1.46); if (l.t >= 1) { this.falling.splice(i, 1); this.felled.push(l); } }
   }
 
-  update(cam: THREE.Vector3, t: Timeline, dt: number) {
-    this.uni.uTime.value += dt; this.uni.uFuture.value = this.past ? 0 : t; this.uni.uPast.value = this.past ? t : 0;
-    this.sides[0].visible = t === 0; this.sides[1].visible = t === 1;
-    this.life.update(cam, t, dt, this.cars);
-    const k = this.q.lod;
-    for (const c of this.chunks) { const d = c.c.distanceTo(cam), l = d < 190 * k ? 0 : d < 420 * k ? 1 : d < 900 * k ? 2 : 3; c.mesh[t].geometry = c.geo[t][l]; }
-    for (const f of this.forests) if (this.treeMats[1]) f.m.material = this.treeMats[t];
-    if (this.past) for (const f of this.forests) f.m.count = t ? f.few : f.all;
-    for (const f of this.forests) f.m.visible = f.c.distanceTo(cam) < (this.q.mobile ? 620 : 1300);
+  update(cam: THREE.Vector3, t: Timeline, dt: number) { this.uni.uTime.value += dt; this.life.update(cam, t, dt, this.cars); this.view(cam, t); }
+  /** Zet alles klaar om deze tijd te tekenen. through = gezien door een scheur vanuit de andere tijd. */
+  view(cam: THREE.Vector3, t: Timeline, _through = false) {
+    this.uni.uFuture.value = this.past ? 0 : t; this.uni.uPast.value = this.past ? t : 0; this.sides[0].visible = t === 0; this.sides[1].visible = t === 1;
+    const k = this.q.lod * (_through && this.q.mobile ? 0.5 : 1); for (const c of this.chunks) { const d = c.c.distanceTo(cam), l = d < 190 * k ? 0 : d < 420 * k ? 1 : d < 900 * k ? 2 : 3; c.mesh[t].geometry = c.geo[t][l]; }
+    for (const f of this.forests) { if (this.treeMats[1]) f.m.material = this.treeMats[t]; if (this.past) f.m.count = t ? f.few : f.all; f.m.visible = f.c.distanceTo(cam) < (this.q.mobile ? (_through ? 200 : 620) : 1300); }
   }
 }
 

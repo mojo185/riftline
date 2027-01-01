@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EDGES, LAP, TRACK, edgeById, WALL, main, nearest, useTrack, wAt, zAt, type Timeline } from '../src/track';
+import { EDGES, LAP, PORTALS, TRACK, edgeById, WALL, main, mainAt, nearest, useTrack, wAt, zAt, type Timeline } from '../src/track';
 import { height, wallDist } from '../src/terrain';
 import { SPECS, Sim } from '../src/sim';
 import { Body } from '../src/body';
@@ -122,4 +122,22 @@ describe('een verstoorde zijroute', () => {
       expect([d.id, t, cls, bad, c.station > d.MG, on > 120]).toEqual([d.id, t, cls, 0, true, true]);
     }
   }, 60000);
+});
+
+describe('scheuren', () => {
+  it.each(['dual', 'past', 'neon'] as const)('komen in paren en brengen iedereen terug (%s)', (id) => {
+    useTrack(id); const s = new Sim(2, null, 5); s.started = true; let ins = 0, outs = 0, subs = 0, wrong = 0; const open = new Map<object, number>();
+    while (s.time < 420 && s.cars.some((c) => !c.finished)) {
+      s.step(1 / 60);
+      for (const e of s.events) if (e.type === 'portal') { if (e.kind === 'in') { ins++; open.set(e.car, e.car.branch); } else if (e.kind === 'out') { outs++; open.delete(e.car); } else { subs++; if (!open.has(e.car)) wrong++; } }
+      for (const c of s.cars) { // in de andere tijd alleen tussen begin- en eindscheur, en nooit voorbij de eindscheur
+        if (c.timeline && c.branch < 0) wrong++; if (c.flash && c.timeline) wrong++;
+        if (c.branch >= 0) { const b = TRACK.rifts[c.branch], at = PORTALS.find((p) => p.id === b.lane)!.at; if (c.station > b.out + 1 || c.station < at - 61) wrong++; }
+      }
+    }
+    expect(s.cars.every((c) => c.finished > 0)).toBe(true); expect(ins).toBeGreaterThan(5); expect(subs).toBeGreaterThan(5); expect(outs).toBeGreaterThan(0); expect(wrong).toBe(0); useTrack('dual');
+  }, 90000);
+  it('hebben aan beide kanten een even hoge weg', () => {
+    for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const b of TRACK.rifts) { const i = mainAt(b.out), e = edgeById.get(b.lane)!, k = Math.round(e.n / 2); expect(Math.abs(main.zP[i] - main.zF[i])).toBeLessThan(0.8); expect(Math.abs(e.zP[k] - e.zF[k])).toBeLessThan(0.8); } } useTrack('dual');
+  });
 });

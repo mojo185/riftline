@@ -7,15 +7,17 @@ export type TrackId = 'dual' | 'neon' | 'past';
 export interface Jump { edge: string; at: number; run: number; h: number; only?: Timeline }
 export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number]; /** Rijen obstakels zodra de route verstoord is. */ rows?: number; /** Ruwheid van een verstoorde route zonder losse obstakels, voor smalle bruggen. */ worn?: number }
 export interface PortalDef { id: string; from: number; to: number; at: number; off: number }
+/** Een uitstap naar de andere tijd: beginscheur op de strook `lane`, verplichte eindscheur over de hele weg op station `out`, en onderweg flitsen door het heden (van, tot). */
+export interface RiftDef { lane: string; out: number; subs: [number, number][]; /** Eindscheur hangt ook boven de kloof van deze route. */ air?: string }
 export interface SectionDef { id: SectionId; anchor: string; label: string; AL: number; LV: number; DL: number; MG: number; x: number; y: number; X: string; Y: string }
 /** Alles wat een baan bijzonder maakt. De spelregels en de rijtechniek zijn voor alle banen gelijk. */
 export interface TrackDef {
   id: TrackId; name: string; blurb: string; lap: number;
   main: [string, number, number, number, number, number, number, number][];
-  side: Record<string, SideDef>; portals: PortalDef[]; sections: SectionDef[]; jumps: Jump[];
+  side: Record<string, SideDef>; portals: PortalDef[]; rifts: RiftDef[]; sections: SectionDef[]; jumps: Jump[];
   rough: (st: number, t: Timeline) => number;
   /** Stad: verticale wanden op WALL meter naast elke weg, in plaats van open terrein. */ city: boolean;
-  parapet: [number, number][]; breach: [number, number][]; ford: number;
+  parapet: [number, number][]; ford: number;
   /** Stukken waar pilaren of containers midden op de weg staan. */ median: [number, number, Timeline | 2][];
   portalBots: number;
   /** De andere tijd is het verleden in plaats van de toekomst. */ past?: boolean;
@@ -140,7 +142,7 @@ function build(def: TrackDef) {
     const ramp = 0.36;
     for (let i = 0; i < n; i++) {
       const u = i / (n - 1), o = p.off * Math.min(smooth(u / ramp), smooth((1 - u) / ramp)), j = i0 + i;
-      e.x[i] = main.x[j] + main.ty[j] * o; e.y[i] = main.y[j] - main.tx[j] * o; // rechts van de rijrichting
+      e.x[i] = main.x[j] + main.ty[j] * o; e.y[i] = main.y[j] - main.tx[j] * o; // rechts van de rijrichting, links bij een negatieve off
       e.zP[i] = main.zP[j]; e.zF[i] = main.zF[j];
       if (i) e.length += Math.hypot(e.x[i] - e.x[i - 1], e.y[i] - e.y[i - 1]);
     }

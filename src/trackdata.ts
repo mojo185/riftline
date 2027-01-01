@@ -75,13 +75,15 @@ const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linea
 export const DUAL: TrackDef = {
   id: 'dual', name: 'Dual Peaks', blurb: 'Bergpas, dam en mijn. Van nu naar de toekomst.', lap: 4346, main: MAIN,
   side: Object.fromEntries(Object.entries(SIDE).map(([k, s]) => [k, { ...s, ...META[k] }])),
-  portals: [{ id: 'PT1', from: 485, to: 625, at: 555, off: 15 }, { id: 'PT2', from: 1219, to: 1347, at: 1283, off: 12 }, { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 }],
+  portals: [{ id: 'PT1', from: 485, to: 625, at: 555, off: 15 }, { id: 'PT2', from: 1635, to: 1772, at: 1702, off: -12 }, { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 }],
+  // Bos, rivier en mijn, dam. De rest van de ronde is altijd heden.
+  rifts: [{ lane: 'PT1', out: 1283, subs: [[702, 752]] }, { lane: 'PT2', out: 2930, subs: [[2650, 2702]], air: 'J8' }, { lane: 'PT3', out: 3972, subs: [[3432, 3482]] }],
   sections: [
     { id: 'S4', anchor: 'A4', label: 'Schraagbrug', AL: 1580, LV: 1606, DL: 1829, MG: 2095, x: 817.9, y: 241.9, X: 'X4', Y: 'Y4' },
     { id: 'S6', anchor: 'A6', label: 'Mijnsteun M-05', AL: 1760, LV: 1829, DL: 2166, MG: 2629, x: 1126.2, y: 223.9, X: 'X6', Y: 'Y6' },
     { id: 'S10', anchor: 'A10', label: 'Hijstoren', AL: 3195, LV: 3243, DL: 3511, MG: 3852, x: 1122.8, y: 1014.8, X: 'X10', Y: 'Y10' },
   ],
-  jumps: [], rough: () => 0.6, city: false, parapet: [[3556, 3828]], breach: [[1640, 1820], [2870, 2990], [4150, 4300]], ford: 1494.4, median: [], portalBots: 0.33,
+  jumps: [{ edge: 'M', at: 700, run: 24, h: 1.9, only: 1 }, { edge: 'M', at: 2648, run: 22, h: 1.5, only: 1 }, { edge: 'M', at: 3430, run: 26, h: 2.3, only: 1 }], rough: () => 0.6, city: false, parapet: [[3556, 3828]], ford: 1494.4, median: [], portalBots: 0.45,
 };
 
 /** Dual Peaks als race naar het verleden: dezelfde plattegrond, en het verleden heeft de hoogtes van het heden. */

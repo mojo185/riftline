@@ -20,9 +20,9 @@ const EXHAUST: Record<ClassId, [number, number, number, number]> = { rally: [0.3
 export class CarView {
   root = new THREE.Group(); body = new THREE.Group();
   wheels: { o: THREE.Object3D; spin: THREE.Object3D; w: Wheel }[] = [];
-  prev = new Float64Array(7); cur = new Float64Array(7); q = new THREE.Quaternion(); lost = 0; smoke = 0;
+  prev = new Float64Array(7); cur = new Float64Array(7); q = new THREE.Quaternion(); lost = 0; smoke = 0; tl: Timeline = 0; blink = false;
   dents!: Dents; flames: THREE.Object3D[] = [];
-  tail!: THREE.MeshStandardMaterial; mats: THREE.MeshStandardMaterial[] = []; ghosted = false;
+  tail!: THREE.MeshStandardMaterial; mats: THREE.MeshStandardMaterial[] = [];
   dirt = { value: 0 };
 }
 
@@ -32,7 +32,6 @@ export class Fleet {
   private fire = [[2.6, 0.75, 0.12, 0.5], [1.2, 2.0, 3.2, 0.75]].map(([r, g, b, o]) => new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   private debris: { o: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; r: number; t: number; tl: Timeline }[] = []; private shard = new THREE.TetrahedronGeometry(0.16);
   private nodes = new Map<string, THREE.Object3D>();
-  private ghostMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.9, 1.25), transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
   async load() {
     const g = await new GLTFLoader().loadAsync(A + 'vehicles.glb'); g.scene.updateMatrixWorld(true);
     for (const o of g.scene.children) {
@@ -92,22 +91,22 @@ export class Fleet {
       const v = this.views[i], p = v.prev, q = v.cur, l = (k: number) => p[k] + (q[k] - p[k]) * a, b = c.body, ch = b.s;
       v.q.set(p[3], p[4], p[5], p[6]).slerp(this.q2.set(q[3], q[4], q[5], q[6]), a); v.root.quaternion.copy(v.q);
       this.tmp.set(0, -b.ride, 0).applyQuaternion(v.q); v.root.position.set(l(0) - 900 + this.tmp.x, l(1) - 1490 + this.tmp.y, l(2) + 650 + this.tmp.z);
-      const same = c.timeline === tl, br = !same && TRACK.breach.some(([s, e]) => c.station > s && c.station < e && focus.station > s - 60 && focus.station < e + 60);
-      v.root.visible = same || br; if (!v.root.visible) return;
-      if (br !== v.ghosted) { v.ghosted = br; v.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.mat) { m.material = br ? this.ghostMat : m.userData.mat; m.castShadow = !br; } }); }
-      if (c.ghost > 0 && Math.floor(world.uni.uTime.value * 9) % 2) v.root.visible = false;
+      v.tl = c.timeline; v.blink = c.ghost > 0 && Math.floor(world.uni.uTime.value * 9) % 2 === 1;
       const st = c.remote ? c.steerPos : b.steer;
       v.wheels.forEach((w, k) => { const n = b.wheels.find((u) => u.front === w.w.front && u.x > 0 === w.w.x > 0)!; w.spin.rotation.x = n.spin; if (w.w.front) w.o.rotation.y = -st; w.o.position.y = b.ride + 0.13 - ch.L + n.comp; w.o.visible = !(v.lost & (1 << k)); });
-      for (const w of v.flames) { w.visible = b.boosting && !br; w.scale.set(1, 1, (c.spec.id === 'truck' ? 1.5 : 1.1) * (0.7 + Math.random() * 0.6)); }
+      for (const w of v.flames) { w.visible = b.boosting; w.scale.set(1, 1, (c.spec.id === 'truck' ? 1.5 : 1.1) * (0.7 + Math.random() * 0.6)); }
       const f = Math.abs(b.speed); v.tail.emissiveIntensity = b.wrecked ? 0 : c.input.brake > 0 || c.input.hand ? 5 : 0.9;
       const wet = TRACK.city || (c.z < 1494.5 && (c.timeline === 0 || !!TRACK.past)); v.dirt.value = THREE.MathUtils.clamp(v.dirt.value + (wet ? -0.25 : (f / 45) * 0.009) * dt, 0.05, 0.85);
     });
+    this.side(tl, this.views[cars.indexOf(focus)]);
     for (let i = this.debris.length - 1; i >= 0; i--) { // losse wielen en scherven
-      const d = this.debris[i]; d.t -= dt; d.o.visible = d.tl === tl; if (d.t < 0) { d.o.removeFromParent(); this.debris.splice(i, 1); continue; }
+      const d = this.debris[i]; d.t -= dt; if (d.t < 0) { d.o.removeFromParent(); this.debris.splice(i, 1); continue; }
       d.v.y -= 13.5 * dt; d.o.position.addScaledVector(d.v, dt); const s = d.w.length(); if (s > 0.01) d.o.quaternion.premultiply(this.q2.setFromAxisAngle(this.tmp.copy(d.w).divideScalar(s), s * dt));
       const g = height(d.o.position.x + 900, 650 - d.o.position.z, d.tl) - 1490 + d.r; if (d.o.position.y < g) { d.o.position.y = g; if (d.v.y < 0) d.v.y *= -0.42; const k = Math.exp(-dt * 3); d.v.x *= k; d.v.z *= k; d.w.multiplyScalar(k); }
     }
   }
+  /** Wagens van deze tijd in beeld. De eigen wagen is in beide te zien, want die kan half door een scheur steken. all = ook wie net uit een scheur komt. */
+  side(tl: Timeline, own: CarView, all = false) { for (const v of this.views) v.root.visible = (all || v.tl === tl || v === own) && !v.blink; for (const d of this.debris) d.o.visible = d.tl === tl; }
   dent(i: number, h: Hit) { this.views[i].dents.hit(h.x, h.y, h.z, h.nx, h.ny, h.nz, h.a); }
   /** Total loss: een of twee wielen en scherven vliegen eraf. */
   wreck(i: number, c: Car, n: number) {

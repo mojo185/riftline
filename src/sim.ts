@@ -1,4 +1,4 @@
-import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, TRACK, WALL, edgeById, main, nearest, onTrack, roughAt, stationAt, stationDelta, wAt, zAt, type Edge, type Timeline } from './track';
+import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, TRACK, WALL, main, nearest, onTrack, roughAt, stationAt, stationDelta, wAt, zAt, type Edge, type Timeline } from './track';
 import { WN, height, wallDist } from './terrain';
 import { Body, collideBodies, steerLimit, type Chassis } from './body';
 import { solidsNear } from './scatter';
@@ -33,15 +33,16 @@ export interface Car extends Racer {
   x: number; y: number; z: number; vx: number; vy: number; vz: number;
   yaw: number; pitch: number; roll: number; yawRate: number;
   grounded: boolean; air: number; landing: number; slip: number; timeline: Timeline;
+  /** Uitstap naar de andere tijd waar deze wagen in zit, of -1. flash = even in het heden, op weg naar de volgende scheur. */ branch: number; flash: boolean;
   progress: number; edge: Edge; side: number; dist: number;
   input: Input; steerPos: number; ghost: number; stuck: number; finished: number; hits: Record<string, number>;
   /** Bots: tot welke hitte ze durven boosten, en hoelang nog. */ nerve: number; boostT: number; /** Bots: ronde waarin deze een steun wil rammen. */ ram: number;
   damage: number; lastPortal: number; wrongWay: number;
   route: Edge | null; decided: number; lane: number; laneNow: number; skill: number; bestLap: number; lapStart: number;
 }
-const gapCache = new Map<string, number[][]>(), exitCache = new Map<string, number>(), blockCache = new Map<string, number[][]>(), postCache = new Map<string, number[][]>();
+const gapCache = new Map<string, number[][]>(), exitCache = new Map<string, number>(), blockCache = new Map<string, number[][]>();
 export type SimEvent =
-  | { type: 'portal'; car: Car } | { type: 'crash'; car: Car; power: number; hit?: Hit } | { type: 'wreck'; car: Car } | { type: 'recover'; car: Car }
+  | { type: 'portal'; car: Car; kind: 'in' | 'out' | 'subA' | 'subB' } | { type: 'crash'; car: Car; power: number; hit?: Hit } | { type: 'wreck'; car: Car } | { type: 'recover'; car: Car }
   | { type: 'land'; car: Car; power: number } | { type: 'anchorHit'; car: Car; section: Section; dmg: number } | { type: 'lap'; car: Car; time: number }
   | { type: 'finish'; car: Car } | { type: 'section'; ev: SectionEvent };
 
@@ -78,7 +79,7 @@ export class Sim {
     return {
       body, down: false,
       id, name, spec, player, bot: !player, remote: false, net: null, color: COLORS[id], x, y, z: height(x, y, 0), vx: 0, vy: 0, vz: 0,
-      yaw: Math.atan2(main.ty[i], main.tx[i]), pitch: 0, roll: 0, yawRate: 0, grounded: true, air: 0, landing: 0, slip: 0, timeline: 0,
+      yaw: Math.atan2(main.ty[i], main.tx[i]), pitch: 0, roll: 0, yawRate: 0, grounded: true, air: 0, landing: 0, slip: 0, timeline: 0, branch: -1, flash: false,
       progress, station: st, prevStation: st, lap: Math.floor(progress / LAP) + 1, edge: main, side: lat, dist: Math.abs(lat),
       input: { throttle: 0, brake: 0, steer: 0, hand: false, boost: false }, nerve: 0.72 + this.rnd() * 0.2, boostT: 0, ram: 0, steerPos: 0, ghost: 0, stuck: 0, finished: 0, hits: {}, damage: 0, lastPortal: -9, wrongWay: 0,
       route: null, decided: -1, lane: (this.rnd() - 0.5) * 1.1, laneNow: clamp(lat / 9, -1, 1), skill: 0.93 + this.rnd() * 0.07, bestLap: 0, lapStart: 0,
@@ -157,12 +158,7 @@ export class Sim {
       c.lapStart = this.time; c.lap = lap;
       if (c.progress >= this.laps * LAP && !c.finished) { c.finished = this.time; this.events.push({ type: 'finish', car: c }); }
     }
-    // Portalen: wie op de portalstrook het poortvlak passeert, wisselt.
-    for (const p of PORTALS) {
-      if (h.edge.id !== p.id || Math.abs(h.side) > 3.6 || this.time - c.lastPortal < 2) continue;
-      const a = ((before % LAP) + LAP) % LAP;
-      if (a < p.at && c.station >= p.at) { c.timeline = c.timeline ? 0 : 1; c.lastPortal = this.time; this.events.push({ type: 'portal', car: c }); }
-    }
+    this.rift(c, before);
     // Borstwering op de dam (13.4)
     if (h.edge.kind === 'main' && TRACK.parapet.some(([a, b]) => c.station > a && c.station < b)) {
       const lim = wAt(main, h.i, c.timeline) / 2 - c.spec.halfW, over = Math.abs(h.side) - lim;
@@ -174,7 +170,25 @@ export class Sim {
     const fw = c.vx * h.edge.tx[h.i] + c.vy * h.edge.ty[h.i];
     c.wrongWay = fw < -4 ? c.wrongWay + dt : 0;
     if (this.started && !c.finished && sp < 2.2) c.stuck += c.body.wrecked ? 0 : dt; else c.stuck = Math.max(0, c.stuck - dt * 2);
-    if (fell || c.body.wrecked > 2.4 || c.body.upside > 1.5 || h.dist > 46 || (TRACK.city && wallDist(c.x, c.y, c.timeline) > WALL + 2.5) || (c.bot && c.stuck > 2.4)) this.recover(c);
+    if (fell || c.body.wrecked > 2.4 || c.body.upside > 1.5 || h.dist > 46 || (TRACK.city && !c.flash && wallDist(c.x, c.y, c.timeline) > WALL + 2.5) || (c.bot && c.stuck > 2.4)) this.recover(c);
+  }
+
+  /** Scheuren. Je stapt vrijwillig in, maar de eindscheur ligt over de hele weg: verder dan daar kom je in de andere tijd nooit. */
+  private rift(c: Car, before: number) {
+    if (c.branch < 0) {
+      if (c.timeline || c.edge.kind !== 'portal' || Math.abs(c.side) > 4.5) return; const k = TRACK.rifts.findIndex((q) => q.lane === c.edge.id), p = PORTALS.find((q) => q.id === c.edge.id)!;
+      if (k >= 0 && ((before % LAP) + LAP) % LAP < p.at && c.station >= p.at) { c.branch = k; this.shift(c, 1, 'in'); } return;
+    }
+    const b = TRACK.rifts[c.branch], at = PORTALS.find((q) => q.id === b.lane)!.at, d = stationDelta(c.station, at);
+    if (d >= b.out - at || d < -60) { c.branch = -1; const was = c.timeline; c.flash = false; if (was) this.shift(c, 0, 'out'); return; }
+    const sub = b.subs.find(([p, q]) => c.station >= p && c.station < q);
+    if (!c.flash && sub && c.edge === main && c.station < sub[0] + 12) { c.flash = true; this.shift(c, 0, 'subA'); } else if (c.flash && !sub) { c.flash = false; this.shift(c, 1, 'subB'); }
+  }
+  private shift(c: Car, t: Timeline, kind: 'in' | 'out' | 'subA' | 'subB') {
+    c.timeline = t; c.lastPortal = this.time; const low = height(c.x, c.y, t) - c.z; if (low > 0) { c.body.p[1] += low; this.sync(c); }
+    // Komt er net iemand voorbij, dan rijd je elkaar heel even niet aan.
+    if (this.cars.some((o) => o !== c && o.timeline === t && Math.hypot(o.x - c.x, o.y - c.y) < 6)) c.ghost = Math.max(c.ghost, 0.7);
+    this.events.push({ type: 'portal', car: c, kind });
   }
 
   recover(c: Car) {
@@ -211,9 +225,8 @@ export class Sim {
         });
         for (const e of [s.X, s.Y]) if (!isOpen(e, this.sections, c.timeline)) for (const b of blockers(e)) this.solid(c, b[0], b[1], b[2], 19);
       }
-      if (TRACK.city) this.walls(c);
-      if (c.dist > 4 || TRACK.city) solidsNear(c.x, c.y, (p) => { if (p.t !== undefined && p.t !== c.timeline) return; if (TRACK.city || c.z < p.z + 3) this.solid(c, p.x, p.y, p.r, p.r < 0.7 ? 19 : 17); });
-      for (const p of PORTALS) for (const q of portalPosts(p.id)) this.solid(c, q[0], q[1], 0.45, 19);
+      if (TRACK.city && !c.flash) this.walls(c);
+      if (c.dist > 4 || TRACK.city) solidsNear(c.x, c.y, (p) => { if (c.flash && c.z > p.z + 3) return; if (p.t !== undefined && p.t !== c.timeline) return; if (TRACK.city || c.z < p.z + 3) this.solid(c, p.x, p.y, p.r, p.r < 0.7 ? 19 : 17); });
     }
   }
   /** Stadswanden: alles verder dan WALL naast de weg is gevel, betonrand of container. */
@@ -261,7 +274,7 @@ export class Sim {
     const cands = EDGES.filter((e) => e.kind !== 'main' && e.from - c.station > 12 && e.from - c.station < 70);
     if (!cands.length) return;
     const key = cands[0].from + c.lap * 10000; if (c.decided === key) return; c.decided = key;
-    if (cands[0].kind === 'portal') { if (this.rnd() < TRACK.portalBots) c.route = cands[0]; return; }
+    if (cands[0].kind === 'portal') { if (!c.timeline && this.rnd() < TRACK.portalBots) c.route = cands[0]; return; }
     const open = cands.filter((e) => isOpen(e, this.sections, c.timeline));
     const pick = open[0], cl = c.spec.id === 'buggy' ? 0 : c.spec.id === 'rally' ? 1 : 2; if (pick && this.rnd() < TRACK.side[pick.id].bots[cl]) { c.route = pick; return; }
     const rest = cands.find((e) => e !== pick && isLittered(e, this.sections, c.timeline) && canPass(e, this.sections, c.timeline)); if (rest && this.rnd() < TRACK.side[rest.id].bots[cl] * 0.4) c.route = rest;
@@ -319,7 +332,7 @@ export class Sim {
   }
 }
 
-onTrack(() => { gapCache.clear(); exitCache.clear(); blockCache.clear(); postCache.clear(); });
+onTrack(() => { gapCache.clear(); exitCache.clear(); blockCache.clear(); });
 /** Kant waar een zijroute de hoofdweg verlaat: 1 = links, -1 = rechts. */
 export function exitSide(e: Edge) {
   let v = exitCache.get(e.id); if (v) return v; v = 1;
@@ -365,13 +378,5 @@ export function blockers(e: Edge): number[][] {
     for (let k = 0; k < n; k++) { const o = -w - 0.6 + ((k + 0.5) / n) * (w * 2 + 1.2); b.push([e.x[i] - e.ty[i] * o, e.y[i] + e.tx[i] * o, 1.5]); }
   }
   blockCache.set(e.id, b); return b;
-}
-export function portalPosts(id: string): number[][] {
-  let p = postCache.get(id); if (p) return p;
-  const e = edgeById.get(id)!, i = portalIndex(id); p = [-3.6, 3.6].map((o) => [e.x[i] - e.ty[i] * o, e.y[i] + e.tx[i] * o]);
-  postCache.set(id, p); return p;
-}
-export function portalIndex(id: string) {
-  const e = edgeById.get(id)!, p = PORTALS.find((q) => q.id === id)!; let i = 0; while (i < e.n - 1 && stationAt(e, i) < p.at) i++; return i;
 }
 export { zAt };
