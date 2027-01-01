@@ -140,4 +140,12 @@ describe('scheuren', () => {
   it('hebben aan beide kanten een even hoge weg', () => {
     for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const b of TRACK.rifts) { const i = mainAt(b.out), e = edgeById.get(b.lane)!, k = Math.round(e.n / 2); expect(Math.abs(main.zP[i] - main.zF[i])).toBeLessThan(0.8); expect(Math.abs(e.zP[k] - e.zF[k])).toBeLessThan(0.8); } } useTrack('dual');
   });
+  it.each(['dual', 'past', 'neon'] as const)('laten verkeer in het heden niet mee en botsen er niet op (%s)', (id) => {
+    useTrack(id); const at = (s: Sim, k: number, st: number, lift: number) => { const c = s.cars[k], i = mainAt(st); Object.assign(c, { timeline: 0, branch: -1, flash: false, progress: st, station: st, prevStation: st, lap: 1, skill: 1, lane: 0 }); c.body.place(main.x[i], main.y[i], height(main.x[i], main.y[i], 0) + lift, Math.atan2(main.ty[i], main.tx[i]), 30); return c; };
+    for (const b of TRACK.rifts) for (const [p, q] of b.subs) for (const lift of [0, 2, 5, 9]) { // ook wie hoog door de lucht komt, blijft in het heden
+      const s = new Sim(3, null, 5); s.cars.length = 1; s.started = true; s.time = 5; const c = at(s, 0, p - 15, lift); let wrong = 0; while (s.time < 15 && c.station < q + 15) { s.step(1 / 60); if (c.timeline || c.branch >= 0 || c.flash) wrong++; } expect([p, lift, wrong, c.station > q]).toEqual([p, lift, 0, true]);
+    }
+    const hit = (flash: boolean) => { const s = new Sim(3, null, 5); s.cars.length = 2; s.started = true; s.time = 5; const sub = TRACK.rifts[0].subs[0], x = at(s, 0, sub[0] + 20, 0), y = at(s, 1, sub[0] + 20, 0); y.body.p[0] += 0.8; y.body.p[2] += 0.5; if (flash) { y.branch = 0; y.flash = true; } const v = [...x.body.p], w = [...y.body.p]; (s as unknown as { collide(): void }).collide(); return [...x.body.p.map((k, i) => k - v[i]), ...y.body.p.map((k, i) => k - w[i])].some((k) => Math.abs(k) > 1e-9); };
+    expect(hit(true)).toBe(false); expect(hit(false)).toBe(true); useTrack('dual');
+  }, 60000);
 });

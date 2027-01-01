@@ -213,7 +213,8 @@ export class Sim {
 
   private collide() {
     const cs = this.cars;
-    for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) if (cs[i].timeline === cs[j].timeline && !(cs[i].remote && cs[j].remote)) collideBodies(cs[i].body, cs[j].body);
+    // Wie door het heden flitst, raakt het verkeer van het heden niet.
+    for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) if (cs[i].timeline === cs[j].timeline && cs[i].flash === cs[j].flash && !(cs[i].remote && cs[j].remote)) collideBodies(cs[i].body, cs[j].body);
     for (const c of cs) {
       if (c.ghost > 0 || c.remote) continue;
       for (const s of this.sections) {
