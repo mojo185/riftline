@@ -26,7 +26,6 @@ export class Fx {
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(this.sp, 3));
     this.sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: new THREE.Color(4, 1.9, 0.6), size: 0.09, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); this.sparks.frustumCulled = false; this.sp.fill(-9999);
   }
-  /** Stof van de andere tijdlijn blijft niet hangen na een portal. */ clear() { this.life.fill(0); for (let k = 0; k < this.n; k++) this.dat[k * 3 + 1] = 0; }
   resize(h: number) { this.mat.uniforms.uH.value = h; }
   private emit(p: THREE.Vector3, vx: number, vy: number, vz: number, size: number, life: number, alpha: number, c: number[]) {
     const k = (this.i = (this.i + 1) % this.n), a = k * 3; this.pos[a] = p.x; this.pos[a + 1] = p.y; this.pos[a + 2] = p.z; this.vel[a] = vx; this.vel[a + 1] = vy; this.vel[a + 2] = vz;

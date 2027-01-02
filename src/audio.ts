@@ -36,7 +36,9 @@ export class Sound {
   tone(f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine') { if (!this.c) return; const c = this.c, o = c.createOscillator(), g = c.createGain(), t = c.currentTime; o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); o.connect(g).connect(this.out); o.start(); o.stop(t + dur); }
   crash(p: number) { this.burst(0.35, 1800, 90, Math.min(0.9, p * 0.06)); this.tone(110, 38, 0.25, Math.min(0.7, p * 0.05)); }
   land(p: number) { this.burst(0.25, 600, 70, Math.min(0.7, p * 0.07)); }
-  portal() { this.burst(1.1, 300, 5200, 0.5, 'bandpass'); this.tone(70, 420, 0.9, 0.35); this.tone(880, 220, 1.2, 0.12, 'triangle'); }
+  portal() { this.burst(0.9, 300, 4200, 0.28, 'bandpass'); this.tone(70, 420, 0.9, 0.22); this.tone(880, 220, 1.2, 0.12, 'triangle'); }
+  /** Elektrische knal zodra iemand door een scheur schiet; k is hoe dichtbij. */
+  zap(k: number) { if (k < 0.02) return; this.burst(0.09, 7000, 2400, 0.55 * k, 'highpass'); this.burst(0.42, 4200, 260, 0.5 * k, 'bandpass'); this.tone(1900, 90, 0.16, 0.16 * k, 'sawtooth'); this.tone(120, 46, 0.3, 0.4 * k); }
   /** Stoomfluit: aankomst in het verleden. */
   whistle() { for (const f of [620, 780, 932]) this.tone(f, f * 1.03, 1.1, 0.07, 'triangle'); this.burst(1, 3000, 1800, 0.12, 'bandpass'); }
   break_() { this.burst(1.8, 1400, 50, 1); this.tone(60, 28, 1.6, 0.8); }

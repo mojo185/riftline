@@ -32,17 +32,17 @@ let world: World = new World(Q); const fleet = new Fleet(), fx = new Fx(Q.partic
 const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
 const R = coarse ? 42 : 70; Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 420 });
 /** Koplampen van de speler, alleen aan in het donker. */
-const head = new THREE.SpotLight(0xe6efff, 260, 95, 0.52, 0.65, 1.6); head.visible = false;
+const head = new THREE.SpotLight(0xe6efff, 0, 95, 0.52, 0.65, 1.6);
 const roofLight = new THREE.AmbientLight(0xdfe8ee, 0);
 scene.add(roofLight, head, head.target, fleet.group, fx.points, fx.sparks, sun, sun.target); scene.fog = new THREE.FogExp2(0xffffff, 0.001);
 
 let shown: Timeline = 0, rifts: Rifts | null = null; /** Je wagen is al door de scheur, de camera nog niet. */ let crossing: { r: Rift; t: number } | null = null;
 function look(t: Timeline) {
-  if (shown !== t) fx.clear(); shown = t; crossing = null; const l = world.look[t]; head.visible = l.head > 0; sun.castShadow = !l.noShadow; light(t);
+  shown = t; crossing = null; renderer.shadowMap.autoUpdate = !world.look[t].noShadow; light(t);
 }
 /** Lucht en licht van een tijd. Het aantal lampen blijft gelijk, anders moeten alle materialen opnieuw gebouwd worden. */
 function light(t: Timeline) {
-  const l = world.look[t]; head.intensity = l.head ? 260 : 0; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
+  const l = world.look[t]; head.intensity = l.head ? 260 : 0; sun.shadow.intensity = l.noShadow ? 0 : 1; scene.background = world.sky[t]; scene.environment = world.env[t]; scene.environmentIntensity = l.env; scene.backgroundIntensity = l.bg;
   sun.color.set(l.col); sun.intensity = l.pow; (scene.fog as THREE.FogExp2).color.set(l.fog); (scene.fog as THREE.FogExp2).density = l.dens; renderer.toneMappingExposure = l.exp;
 }
 function through() {
@@ -70,9 +70,23 @@ function loadTrack(id: TrackId): Promise<void> {
   return (busy = (async () => {
     await new Promise((r) => setTimeout(r, 60)); if (world.group.parent) world.dispose(); useTrack(id); world = id === 'neon' ? new NeonWorld(Q) : id === 'past' ? new PastWorld(Q) : new DualWorld(Q);
     await Promise.all([world.load(renderer, (f) => (bar.style.width = `${4 + f * 86}%`)), fleet.views.length ? null : fleet.load()]); scene.add(world.group); rifts?.dispose(); rifts = new Rifts(world, coarse);
-    setup(); camera(0); world.sides.forEach((s) => (s.visible = true)); look(1); await renderer.compileAsync(scene, cam); look(0); await renderer.compileAsync(scene, cam); world.update(cam.position, 0, 0);
+    setup(); camera(0); world.sides.forEach((s) => (s.visible = true)); look(1); await renderer.compileAsync(scene, cam); look(0); await renderer.compileAsync(scene, cam); warm(); world.update(cam.position, 0, 0);
     ready = true; last = performance.now(); L.style.opacity = '0'; setTimeout(() => { if (ready) L.hidden = true; }, 450);
   })().catch((e) => { console.error(e); $('loadt').textContent = 'Laden mislukt. Controleer je verbinding en vernieuw de pagina.'; throw e; }).finally(() => { busy = null; }));
+}
+/** Elke scheur één keer van dichtbij tekenen achter het laadscherm. Anders moet de grafische kaart de andere tijd pas opbouwen op het moment dat je erdoor rijdt, en dan hapert het beeld. */
+function warm() {
+  const p = cam.position.clone(), q = cam.quaternion.clone(), cull: THREE.Object3D[] = [], was = mode; scene.traverse((o) => { if (o.frustumCulled) cull.push(o); }); mode = 'race'; // in het menu staat alleen je eigen wagen in beeld
+  renderer.setPixelRatio(0.1); composer?.setPixelRatio(0.1); // piepklein tekenen: het gaat om shaders en vormen, niet om het beeld
+  for (const t of [0, 1] as Timeline[]) {
+    look(t); let n = 0;
+    for (const r of rifts!.list) {
+      if (r.from !== t || n > 1) continue; cam.position.copy(r.pos).addScaledVector(r.fwd, -24); cam.position.y += 3; cam.lookAt(r.pos.x, r.pos.y + 3, r.pos.z); rifts!.show(r);
+      // Twee beelden per tijd met echt alles erin: eerst alle wagens aan deze kant, dan alle wagens erachter
+      fleet.views.forEach((v) => (v.tl = (n === 1 ? 1 - t : t) as Timeline)); cull.forEach((o) => (o.frustumCulled = false)); world.update(cam.position, t, 0); draw(); cull.forEach((o) => (o.frustumCulled = true)); n++;
+    }
+  }
+  size(); mode = was; fleet.keep(); fleet.views.forEach((v) => (v.tl = 0)); cam.position.copy(p); cam.quaternion.copy(q); look(0);
 }
 let net: Net | null = null, name = ''; try { name = localStorage.getItem('rl-naam') ?? ''; } catch { /* opslag geblokkeerd */ }
 function setup(m?: StartMsg) { sim = m && net ? new Sim(m.laps, null, m.seed, net.toSlots(m)) : new Sim(laps, cls, 1 + Math.floor(Math.random() * 9999)); if (m && net) net.attach(sim, m); me = sim.cars.find((c) => c.player)!; fleet.build(sim.cars, true); world.cars = fleet.views.map((v) => v.root); world.buildSections(sim.sections); world.restore(); look(0); seen = []; noteT = 0; }
@@ -166,7 +180,7 @@ function events(evs: SimEvent[]) {
       continue;
     }
     if (e.car !== me) continue;
-    if (e.type === 'portal') { const r = rifts?.burst(me) ?? null; sound.portal(); if (TRACK.past && e.kind === 'in') sound.whistle(); shake = 0.45; if (e.kind === 'subA') hud.msg('Flits door het heden', 1.4); if (e.kind === 'out') hud.msg('Terug in het heden', 1.8); if (r && mode === 'race') crossing = { r, t: 0.5 }; else look(me.timeline); }
+    if (e.type === 'portal') { const r = rifts?.burst(me, 0.3) ?? null; sound.portal(); sound.zap(1); fx.spark(me.x, me.y, me.z + 0.8, 30); if (TRACK.past && e.kind === 'in') sound.whistle(); if (e.kind === 'subA') hud.msg('Flits door het heden', 1.4); if (e.kind === 'out') hud.msg('Terug in het heden', 1.8); if (r && mode === 'race') crossing = { r, t: 0.5 }; else look(me.timeline); }
     if (e.type === 'wreck') { sound.break_(); sound.crash(16); shake = 1; hud.msg(me.body.heat >= 1 ? 'Motor oververhit' : 'Total loss', 2); }
     if (e.type === 'crash') { sound.crash(e.power); shake = Math.max(shake, Math.min(0.9, e.power * 0.05)); }
     if (e.type === 'land') { sound.land(e.power); shake = Math.max(shake, Math.min(0.8, e.power * 0.055)); }
@@ -200,8 +214,8 @@ function camera(dt: number) {
 
 /** Het beeld wisselt pas als de camera door de scheur gaat: tot dan zie je je wagen er half doorheen steken. */
 function cross(dt: number) {
-  if (crossing) { crossing.t -= dt; if (crossing.t <= 0 || rifts!.passed(crossing.r, cam.position)) { look(me.timeline); flash = 0.55; $('flash').style.setProperty('--fc', me.timeline || me.flash ? '#8fc4ff' : '#ffc58a'); } } else if (shown !== me.timeline) look(me.timeline);
-  sim.cars.forEach((c, i) => { const was = seen[i]; seen[i] = c.timeline; if (c === me || was === undefined || was === c.timeline) return; const r = rifts?.burst(c); if (!r || mode !== 'race' || Math.hypot(c.x - me.x, c.y - me.y) > 150 || sim.time < noteT || (c.timeline !== shown && was !== shown)) return; const f = (c.x - me.x) * Math.cos(me.yaw) + (c.y - me.y) * Math.sin(me.yaw); if (f < 0) return; noteT = sim.time + 5; hud.note(`${sim.ranking.indexOf(c) + 1}e  ${c.name} ${c.timeline === shown ? 'komt uit een scheur' : 'verdwijnt in een scheur'}`); });
+  if (crossing) { crossing.t -= dt; if (crossing.t <= 0 || rifts!.passed(crossing.r, cam.position)) { look(me.timeline); flash = 0.42; $('flash').style.setProperty('--fc', me.timeline || me.flash ? '#8fc4ff' : '#ffc58a'); } } else if (shown !== me.timeline) look(me.timeline);
+  sim.cars.forEach((c, i) => { const was = seen[i]; seen[i] = c.timeline; if (c === me || was === undefined || was === c.timeline) return; const r = rifts?.burst(c), far = Math.hypot(c.x - me.x, c.y - me.y); if (r && mode === 'race' && far < 170) { sound.zap(0.75 * (1 - far / 170) ** 1.5); if (c.timeline === shown || was === shown) fx.spark(c.x, c.y, c.z + 0.8, 24); } if (!r || mode !== 'race' || Math.hypot(c.x - me.x, c.y - me.y) > 150 || sim.time < noteT || (c.timeline !== shown && was !== shown)) return; const f = (c.x - me.x) * Math.cos(me.yaw) + (c.y - me.y) * Math.sin(me.yaw); if (f < 0) return; noteT = sim.time + 5; hud.note(`${sim.ranking.indexOf(c) + 1}e  ${c.name} ${c.timeline === shown ? 'komt uit een scheur' : 'verdwijnt in een scheur'}`); });
 }
 let seen: Timeline[] = [], noteT = 0;
 let last = 0, boostK = 0;
@@ -221,9 +235,9 @@ function tick(dt: number) {
   world.syncSections(sim.sections, dt); world.knock(sim.cars, shown, dt, (l) => { fx.burst(l.x, l.y, l.z + 0.5, l.tree ? 7 : 3, 1, shown); if (Math.hypot(l.x - me.x, l.y - me.y) < 5) { sound.crash(l.tree ? 7 : 4); shake = Math.max(shake, l.tree ? 0.35 : 0.15); } }); fleet.update(sim.cars, acc / DT, dt, shown, me, world); if (mode === 'menu') fleet.views.forEach((v, i) => (v.root.visible = sim.cars[i] === me)); camera(dt); cross(dt); fx.update(sim.cars, shown, dt, cam.position); world.update(cam.position, shown, dt); rifts?.update(shown, me, dt, cam.position);
   // Schaduwbeeld volgt de speler in vaste stappen, anders trillen de randen.
   const l = world.look[shown], st = (R * 2) / Q.shadow * 8; toW(me.x + Math.cos(me.yaw) * R * 0.55, me.y + Math.sin(me.yaw) * R * 0.55, me.z, tmp2); tmp2.set(Math.round(tmp2.x / st) * st, Math.round(tmp2.y / st) * st, Math.round(tmp2.z / st) * st); sun.target.position.copy(tmp2); sun.position.copy(tmp2).addScaledVector(l.sun, 210);
-  if (head.visible) { const f = me.body.f, r = fleet.views[sim.cars.indexOf(me)].root.position; head.position.set(r.x + f[0] * 1.6, r.y + 0.95, r.z + f[2] * 1.6); head.target.position.set(r.x + f[0] * 22, r.y + f[1] * 22 - 0.4, r.z + f[2] * 22); }
+  if (head.intensity) { const f = me.body.f, r = fleet.views[sim.cars.indexOf(me)].root.position; head.position.set(r.x + f[0] * 1.6, r.y + 0.95, r.z + f[2] * 1.6); head.target.position.set(r.x + f[0] * 22, r.y + f[1] * 22 - 0.4, r.z + f[2] * 22); }
   scene.environmentIntensity = l.env * (1 - world.indoor * 0.45); roofLight.intensity = world.indoor * 0.75; if (sun.intensity !== l.pow * (1 - world.indoor)) sun.intensity = l.pow * (1 - world.indoor);
-  if (flash > 0) { flash = Math.max(0, flash - dt * 1.7); $('flash').style.opacity = String(flash * flash); }
+  if (flash > 0) { flash = Math.max(0, flash - dt * 2.1); $('flash').style.opacity = String(flash * flash); }
   sound.crowd(world.cheer, !paused && mode !== 'menu'); sound.boost(me, !paused && mode === 'race', dt); if (mode === 'race' || mode === 'count') hud.update(sim, me, dt); sound.engine(me, !paused && (mode === 'race' || mode === 'count'));
 }
 

@@ -191,7 +191,9 @@ export class Sim {
     return u > -6 && u < l - 6 && !c.grounded && Math.abs(c.station - q[0]) < 90;
   }
   private shift(c: Car, t: Timeline, kind: 'in' | 'out' | 'subA' | 'subB') {
-    c.timeline = t; c.lastPortal = this.time; const low = height(c.x, c.y, t) - c.z; if (low > 0) { c.body.p[1] += low; this.sync(c); }
+    // De wagen houdt precies dezelfde veerstand boven het wegdek, anders wipt hij op bij elke scheur.
+    const was = c.z - height(c.x, c.y, c.timeline), now = c.z - height(c.x, c.y, t), up = c.grounded && Math.abs(now - was) < 0.6 ? was - now : Math.max(0, Math.min(was, 0) - now);
+    c.timeline = t; c.lastPortal = this.time; if (up) { c.body.p[1] += up; this.sync(c); }
     // Komt er net iemand voorbij, dan rijd je elkaar heel even niet aan.
     if (this.cars.some((o) => o !== c && o.timeline === t && Math.hypot(o.x - c.x, o.y - c.y) < 6)) c.ghost = Math.max(c.ghost, 0.7);
     this.events.push({ type: 'portal', car: c, kind });

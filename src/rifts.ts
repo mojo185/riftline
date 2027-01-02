@@ -14,29 +14,39 @@ export interface Rift { kind: Kind; /** Vanuit deze tijd staat hij open. */ from
 
 const NOISE = `float h1(float p){ return fract(sin(p*127.1)*43758.5453); } float h2(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 float jag(float x){ float i=floor(x), f=x-i; return mix(h1(i),h1(i+1.),f)-.5; }
-float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y); }`;
+float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y); }
+// Hoekige lijn die in de tijd van vorm verandert: schokkerig van de ene knik naar de volgende.
+float jm(float x, float t){ float i=floor(t), f=smoothstep(.25,.85,t-i); return mix(jag(x+h1(i)*57.),jag(x+h1(i+1.)*57.),f); }`;
 const VERT = 'varying vec2 vP; varying vec4 vS; uniform mat4 uVP; void main(){ vP=position.xy; vec4 w=modelMatrix*vec4(position,1.); vS=uVP*w; gl_Position=projectionMatrix*viewMatrix*w; }';
 const FRAG = (bolts: number) => `varying vec2 vP; varying vec4 vS; uniform sampler2D uTex; uniform vec2 uSize; uniform vec3 uRim, uCore, uHaze; uniform float uTime, uOpen, uSeed, uLive, uGain, uPulse;
 ${NOISE}
+float wild(float y, float v, float k){ float T=uTime+k*3.1, up=.35+.65*smoothstep(.02,.3,v), big=1.+uPulse*1.6;
+  float w = jm(y*.32+k-T*.25, T*.85)*uSize.x*.17 + jm(y*1.05-T*.9, T*2.1)*1.25 + jm(y*3.1+T*1.5, T*5.5)*.62; // kronkelen, rafelen, trillen
+  float g = y-uSize.y*(fract(T*.19)*1.35-.15); w += exp(-g*g*.55)*(.5+.5*sin(T*23.+y*4.))*1.35; // een golf die langs de rand omhoog loopt
+  float q = floor(T*3.7); w += step(.74,h1(q+k))*exp(-fract(T*3.7)*3.)*jag(y*1.7+q*9.)*2.6; // plotse schok
+  return w*up*big*(1.-.45*v); }
 // Rand van de scheur op hoogte y: hoekig gebroken, breed op de weg en spits naar boven.
-float rim(float y, float s, float t){ float v=clamp(y/uSize.y,0.,1.); float k=uSeed*7.3+s*19.7; float a=mix(.9,1.9,h1(k)); return uSize.x*.5*pow(max(0.,1.-v),a*.72)*(1.+.55*v) + jag(y*.30+k)*uSize.x*.30*smoothstep(.06,.4,v)*(1.-.6*v) + jag(y*.95+k*2.)*1.7*smoothstep(0.,.25,v) + jag(y*2.9+k*3.+t)*.62; }
-float lean(float y){ float v=max(0.,y)/uSize.y; return (h1(uSeed*4.1)-.5)*uSize.x*.75*v*v + jag(y*.5+uSeed*6.)*1.5*smoothstep(0.,.3,v); }
+float rim(float y, float s, float t){ float v=clamp(y/uSize.y,0.,1.); float k=uSeed*7.3+s*19.7; float a=mix(.9,1.9,h1(k)); return uSize.x*.5*pow(max(0.,1.-v),a*.72)*(1.+.55*v) + jag(y*.30+k)*uSize.x*.30*smoothstep(.06,.4,v)*(1.-.6*v) + jag(y*.95+k*2.)*1.7*smoothstep(0.,.25,v) + jag(y*2.9+k*3.+t)*.62 + wild(y,v,k); }
+float lean(float y){ float v=max(0.,y)/uSize.y; return (h1(uSeed*4.1)-.5)*uSize.x*.75*v*v + jag(y*.5+uSeed*6.)*1.5*smoothstep(0.,.3,v) + (sin(uTime*1.1+uSeed*3.)+.6*sin(uTime*2.7+uSeed+v*3.))*uSize.x*.045*v*v; }
 void main(){
   float fl = floor(uTime*11.), t = h1(fl+uSeed)*3.; vec2 vQ=vec2(vP.x-lean(vP.y),vP.y); float y=vP.y, br=.06*sin(uTime*1.7+uSeed*5.);
   float R = rim(y,1.,t*.12)+br, L = -rim(y,-1.,t*.12)-br, top = uSize.y - y;
   float nip = smoothstep(.72,1.,y/uSize.y); R = mix(R,.05,nip); L = mix(L,-.05,nip);
   float d = min(min(R-vQ.x, vQ.x-L)*.82, top*.7);
+  d += (ns(vec2(vP.x*1.5+uSeed*5.,y*1.5-uTime*1.9))-.5)*1.5*exp(-abs(d)*1.1)*smoothstep(0.,1.5,y); // stukken scheuren los van de rand en vloeien terug
   float inside = smoothstep(-.02,.05,d);
   float n = ns(vec2(y*.9+uSeed*9., uTime*2.4)), k = .55+.75*n+.5*h1(fl*1.7+uSeed)*step(.72,h1(fl+uSeed*3.));
   float a = abs(d); float line = exp(-a*11.)*4.2*k + exp(-a*3.2)*.5*k + exp(-a*.8)*.06, tip = exp(-max(0.,y-uSize.y)*2.2); line *= tip;
   // Vertakte bliksem vanuit de rand, in de breuk en erbuiten
   float bolt=0.; for(int i=0;i<${bolts};i++){ float q=float(i), s=mod(q,2.)*2.-1., by=uSize.y*(.10+.88*h1(q*3.1+uSeed*11.)); vec2 o=vec2(s>0.? rim(by,1.,0.): -rim(by,-1.,0.), by); float an=(h1(q*5.7+uSeed)-.38)*1.9; vec2 dir=vec2(s*cos(an),sin(an)); vec2 e=vP-o-vec2(lean(by),0.); float u=dot(e,dir), v=dot(e,vec2(-dir.y,dir.x)); float len=uSize.x*(.22+.34*h1(q*7.7+uSeed*2.)); v-=jag(u*1.1+q*13.+uSeed)*u*.55+jag(u*4.3+q*7.+t)*.32; float on=smoothstep(-.1,.1,u)*smoothstep(len,len*.3,u); float fk=.25+.9*step(.45,h1(fl*.37+q*2.3+uSeed)); bolt+=(exp(-abs(v)*22.)*3.4+exp(-abs(v)*4.)*.28)*on*fk; }
   // Glasscherven langs de rand breken het beeld
-  vec2 cell=floor(vec2(vP.x*1.1+jag(y*1.9)*1.6, y*.9+jag(vP.x*1.7)*1.4)); vec2 sh=(vec2(h2(cell+uSeed),h2(cell+uSeed+31.))-.5)*exp(-max(d,0.)*.85)*.055;
+  vec2 cell=floor(vec2(vP.x*1.1+jag(y*1.9)*1.6, y*.9+jag(vP.x*1.7)*1.4)); vec2 sh=(vec2(h2(cell+uSeed),h2(cell+uSeed+31.))-.5)*exp(-max(d,0.)*.85)*.055; sh += (vec2(ns(vec2(y*1.3-uTime*2.2,vP.x)),ns(vec2(vP.x*1.3,y+uTime*1.8)))-.5)*exp(-max(d,0.)*.45)*.045; // het beeld golft mee met de rand
   vec2 uv = vS.xy/vS.w*.5+.5; vec3 c = mix(uHaze, texture2D(uTex, clamp(uv+sh,.002,.998)).rgb*uGain, uLive);
   c *= 1.+.35*exp(-max(d,0.)*.8)*(h2(cell*1.7+uSeed)-.3);
-  float op = inside*uOpen, hot = (.42+.58*uOpen)*(1.+uPulse*2.2);
+  float op = inside*uOpen, hot = (.42+.58*uOpen)*(1.+uPulse*1.5)*mix(.38,1.,smoothstep(4.,20.,vS.w))*smoothstep(uSize.x*.874,uSize.x*.72,abs(vP.x)); op *= step(abs(vP.x),uSize.x*.86);
   vec3 g = (uRim*(line+bolt) + uCore*(exp(-a*26.)*4.2*k*tip + bolt*.35))*hot;
+  // Vonken laten los en stijgen op
+  vec2 sp = vec2(vP.x*1.15+jag(y*.4+uTime*.3)*1.2, y*.8-uTime*(1.6+h1(uSeed)*.8)), sc = floor(sp), so = fract(sp)-.25-.5*vec2(h2(sc+3.1),h2(sc+7.7)); float sk = step(.80,h2(sc+uSeed))*exp(-dot(so,so)*420.)*exp(-a*.5)*tip*(.5+.5*sin(uTime*17.+h2(sc)*40.)); g += (uRim*1.5+uCore)*sk*5.*hot;
   float al = clamp(op + min(.85,exp(-a*9.)*hot*tip),0.,1.); if (al<.03 && g.r+g.g+g.b<.035) discard;
   gl_FragColor = vec4(c*op+g, al);
   #include <tonemapping_fragment>
@@ -61,7 +71,7 @@ export class Rifts {
       if (b.air) { const a = edgeById.get(b.air)!; let j = 0; while (j < a.n - 1 && stationAt(a, j) < b.out) j++; put('out', 1, a, j, wAt(a, j, 1) + 9, 21, k, -4); }
       for (const [s, t, id] of b.subs) { if (id) { const l = edgeById.get(id)!, idx = (st: number) => Math.round(((st - l.from) / (l.to - l.from)) * (l.n - 1)); put('subA', 1, l, idx(s), 15, 17, k, -2.5); put('subB', 0, l, idx(t), 17, 17, k, -2.5); continue; } const p = mainAt(s), q = mainAt(t); put('subA', 1, main, p, wAt(main, p, 1) + 7, 17, k, 0); put('subB', 0, main, q, wAt(main, q, 1) + 7, 17, k, 0); }
     });
-    this.lookouts();
+    this.lookouts(); this.group.add(...this.zaps);
     this.rubble(city); world.group.add(this.group);
   }
   private add(kind: Kind, from: Timeline, pos: THREE.Vector3, yaw: number, station: number, w: number, h: number, branch: number) {
@@ -69,7 +79,7 @@ export class Rifts {
     const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG(this.mobile ? 4 : 9), transparent: true, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       uniforms: { uTex: this.tex, uVP: this.vp, uTime: this.uTime, uGain: this.gain, uSize: { value: new THREE.Vector2(w, h) }, uRim: { value: kind === 'view' ? VIEW : back ? BACK[0] : TO[0] }, uCore: { value: back ? BACK[1] : TO[1] }, uHaze: { value: hz }, uOpen: { value: 1 }, uSeed: { value: seed }, uLive: { value: 0 }, uPulse: { value: 0 } } });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w * PAD, h * 1.32).translate(0, h * 0.66 - 1.6, 0), mat); m.position.copy(pos); m.rotation.y = yawToW(yaw); m.renderOrder = 6; this.group.add(m);
-    const box = [[-1, 0], [1, 0], [-1, 1], [1, 1]].map(([a, b]) => new THREE.Vector3(a * w * 0.62, b * h - (b ? 0 : 1), 0).applyEuler(m.rotation).add(pos));
+    const box = [[-1, 0], [1, 0], [-1, 1], [1, 1]].map(([a, b]) => new THREE.Vector3(a * w * 0.5 * PAD, b * h - (b ? 0 : 1), 0).applyEuler(m.rotation).add(pos));
     this.list.push({ kind, from, pos, fwd: new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), station, w, h, branch, mesh: m, mat, open: 1, pulse: 0, box });
   }
 
@@ -110,13 +120,24 @@ export class Rifts {
     for (const p of PORTALS) { const e = edgeById.get(p.id)!, right = p.off > 0, sd = right ? 1 : -1; for (const [st, off] of [[p.from - 42, 2.4], [p.from - 22, 2.4], [p.from - 2, 2.6]]) { const i = mainAt(st), w = sd * (wAt(main, i, 0) / 2 + off), X = main.x[i] + main.ty[i] * w, Y = main.y[i] - main.tx[i] * w, b = new THREE.Group(); toW(X, Y, Math.max(height(X, Y, 0), zAt(main, i, 0) - 0.6), b.position); b.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + sd * 0.25; const f = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), led[right ? 1 : 0]); f.position.set(0, 2.1, 0.1); const k = new THREE.Mesh(new THREE.BoxGeometry(3.15, 1.65, 0.16), post); k.position.y = 2.1; b.add(f, k); for (const s of [-1.2, 1.2]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), post); l.position.set(s, 0.4, 0); b.add(l); } this.world.sides[0].add(b); } void e; }
   }
 
+  /** Lichtflits met bliksemtakken in het vlak van de scheur, op de plek waar iemand erdoor schiet. */
+  private zaps = [0, 1, 2, 3].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uAge: { value: 9 }, uK: { value: 1 }, uSeed: { value: 0 }, uRim: { value: TO[0] }, uCore: { value: TO[1] } }, vertexShader: 'varying vec2 vP; varying float vD; void main(){ vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); vD=gl_Position.w; }',
+    fragmentShader: `varying vec2 vP; varying float vD; uniform float uAge, uSeed, uK; uniform vec3 uRim, uCore; ${NOISE} void main(){ float r=length(vP), k=max(0.,1.-uAge/.5), q=floor(uAge*30.); float core=exp(-r*(.45+(1.-uK)*.9+uAge*2.))*k*(3.+6.*k); float R=uAge*30., ring=exp(-abs(r-R-jag(atan(vP.y,vP.x)*5.+uSeed)*1.6)*2.2)*k*1.6; float b=0.;
+      for(int i=0;i<8;i++){ float n=float(i), a=(n+h1(n+uSeed))*.785, c=cos(a), s=sin(a); float u=vP.x*c+vP.y*s, v=-vP.x*s+vP.y*c, L=4.5+7.*h1(n*3.+uSeed); v-=jag(u*.8+n*9.+q*3.)*1.5*smoothstep(0.,2.,u)+jag(u*2.9+n*5.+q)*.45; b+=(exp(-abs(v)*13.)*3.+exp(-abs(v)*3.)*.25)*smoothstep(-.2,.3,u)*smoothstep(L,L*.35,u)*step(.25,h1(q+n*2.7)); }
+      vec3 g=(uRim*(ring+b*k*1.3+core*.6)+uCore*(core+b*k*.5))*smoothstep(13.,9.,r)*mix(.3,1.,smoothstep(4.,20.,vD))*uK; if(g.r+g.g+g.b<.01) discard; gl_FragColor=vec4(g,1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }` })); m.renderOrder = 7; m.visible = false; return m; }); private zi = 0;
+  /** Alleen voor het opwarmen: deze scheur helemaal open. */
+  show(r: Rift) { for (const q of this.list) { q.mesh.visible = true; q.open = 1; q.mat.uniforms.uOpen.value = q.open; } this.zaps.forEach((z) => { z.visible = true; z.position.copy(r.pos); }); }
   /** Iemand gaat door de breuk: hij klapt even open, ook voor wie er zelf niet door kan. */
-  burst(c: Car): Rift | null { let b: Rift | null = null, d = 40; const p = toW(c.x, c.y, c.z); for (const r of this.list) { if (r.kind === 'view') continue; const q = r.pos.distanceTo(p); if (q < d) { d = q; b = r; } } if (b) b.pulse = 1; return b; }
+  burst(c: Car, k = 1): Rift | null { let b: Rift | null = null, d = 40; const p = toW(c.x, c.y, c.z); for (const r of this.list) { if (r.kind === 'view') continue; const q = r.pos.distanceTo(p); if (q < d) { d = q; b = r; } } if (b) { b.pulse = Math.max(b.pulse, 0.25 + 0.75 * k); const z = this.zaps[(this.zi = (this.zi + 1) % this.zaps.length)], u = (z.material as THREE.ShaderMaterial).uniforms, e = b.fwd.x * (p.x - b.pos.x) + b.fwd.z * (p.z - b.pos.z), d = e + 0.8 * (Math.sign(b.fwd.x * c.vx - b.fwd.z * c.vy) || 1); z.position.set(p.x - b.fwd.x * d, p.y + 1, p.z - b.fwd.z * d); z.rotation.y = b.mesh.rotation.y; u.uAge.value = 0; u.uK.value = k; u.uSeed.value = (this.zi * 7.3 + b.station) % 31; u.uRim.value = b.mat.uniforms.uRim.value; u.uCore.value = b.mat.uniforms.uCore.value; z.renderOrder = b.mesh.renderOrder + 1; z.visible = true; } return b; }
 
   /** Is dit vlak al voorbij de camera? */
   passed(r: Rift, cam: THREE.Vector3) { return r.fwd.x * (cam.x - r.pos.x) + r.fwd.z * (cam.z - r.pos.z) > -0.25; }
 
   update(shown: Timeline, me: Car, dt: number, cam: THREE.Vector3) {
+    for (const z of this.zaps) { const u = (z.material as THREE.ShaderMaterial).uniforms.uAge; u.value += dt; z.visible = u.value < 0.5; }
     this.shown = shown; const range = this.mobile ? 260 : 420;
     for (const r of this.list) {
       const d = r.pos.distanceTo(cam), can = r.from === shown && (r.kind === 'view' ? true : r.kind === 'in' ? me.branch < 0 || r.branch === me.branch : me.branch === r.branch || (r.kind === 'out' && shown === 1));

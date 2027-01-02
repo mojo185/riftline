@@ -76,8 +76,11 @@ export class Fleet {
     m.customProgramCacheKey = () => 'dirt';
   }
 
+  private kept: THREE.Material[] = [];
+  /** Houdt de materialen van deze wagens vast: zo blijven hun shaders voor beide tijden klaarstaan wanneer een nieuwe race nieuwe wagens maakt. */
+  keep() { const old = this.kept, now = this.views.flatMap((v) => v.mats); this.kept = now; old.forEach((m) => { if (!now.includes(m as THREE.MeshStandardMaterial)) m.dispose(); }); }
   build(cars: Car[], shadow: boolean) {
-    for (const v of this.views) { v.root.removeFromParent(); v.mats.forEach((m) => m.dispose()); } this.clear();
+    for (const v of this.views) { v.root.removeFromParent(); v.mats.forEach((m) => { if (!this.kept.includes(m)) m.dispose(); }); } this.clear();
     this.views = cars.map((c) => { const v = this.make(c.spec.id, c.color, shadow); this.group.add(v.root); this.snap(c, v); return v; });
   }
   private snap(c: Car, v: CarView) { this.read(c, v.cur); v.prev.set(v.cur); }
