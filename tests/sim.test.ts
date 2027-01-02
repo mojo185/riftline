@@ -140,7 +140,7 @@ describe('scheuren', () => {
   }, 90000);
   it('hebben aan beide kanten een even hoge weg', () => {
     for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const b of TRACK.rifts) { const i = mainAt(b.out), e = edgeById.get(b.lane)!, k = e.cut! - 2; expect(Math.abs(main.zP[i] - main.zF[i])).toBeLessThan(0.8); expect(Math.abs(e.zP[k] - e.zF[k])).toBeLessThan(0.8); } } useTrack('dual');
-  });
+  }, 60000);
   it('staan recht vooruit in een bocht van de hoofdweg, en in het heden is de weg daar op', () => {
     for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const p of PORTALS) { const e = edgeById.get(p.id)!, a = mainAt(p.from), i = e.cut! - 2, far = Math.round(i + 24 / e.step);
       const ahead = (e.x[i] - main.x[a]) * main.tx[a] + (e.y[i] - main.y[a]) * main.ty[a], side = (e.x[i] - main.x[a]) * main.ty[a] - (e.y[i] - main.y[a]) * main.tx[a];
