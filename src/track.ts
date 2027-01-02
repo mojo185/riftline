@@ -5,10 +5,11 @@ import { NEON } from './neondata';
 export type TrackId = 'dual' | 'neon' | 'past';
 /** Steile rand op een route: de weg loopt op en valt dan weg. gap = kloof erachter. */
 export interface Jump { edge: string; at: number; run: number; h: number; only?: Timeline }
-export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number]; /** Rijen obstakels zodra de route verstoord is. */ rows?: number; /** Ruwheid van een verstoorde route zonder losse obstakels, voor smalle bruggen. */ worn?: number }
-export interface PortalDef { id: string; from: number; to: number; at: number; off: number }
+export interface SideDef { from: number; to: number; pts: number[][]; rough: [number, number]; section?: SectionId; config?: 'A' | 'B'; linear?: boolean; /** Bestaat maar in één tijdlijn. */ only?: Timeline; bots: [number, number, number]; /** Rijen obstakels zodra de route verstoord is. */ rows?: number; /** Ruwheid van een verstoorde route zonder losse obstakels, voor smalle bruggen. */ worn?: number; /** Sprong over het ravijn: nummer van het punt met de rand en van het punt waar je landt. */ leap?: [number, number] }
+/** Beginscheur op de hoofdweg. De weg buigt af op `from`, de scheur staat `line` meter rechtdoor. In het heden houdt het daar op; alleen in de andere tijd loopt er een weg verder, terug naar de hoofdweg op `to`. */
+export interface PortalDef { id: string; from: number; to: number; line: number; /** Wat er in het heden achter de scheur staat. */ block: 'tower' | 'cliff' | 'forest'; /** Station van de scheur en kant van de hoofdweg (positief is rechts); wordt uitgerekend. */ at: number; off: number }
 /** Een uitstap naar de andere tijd: beginscheur op de strook `lane`, verplichte eindscheur over de hele weg op station `out`, en onderweg flitsen door het heden (van, tot). */
-export interface RiftDef { lane: string; out: number; subs: [number, number][]; /** Eindscheur hangt ook boven de kloof van deze route. */ air?: string }
+export interface RiftDef { lane: string; out: number; /** Van, tot, en eventueel de zijroute waarop de flits hangt. */ subs: [number, number, string?][]; /** Eindscheur hangt ook boven de kloof van deze route. */ air?: string; /** Wat er in de andere tijd achter de eindscheur staat. */ end: 'tower' | 'cliff' | 'forest' }
 export interface SectionDef { id: SectionId; anchor: string; label: string; AL: number; LV: number; DL: number; MG: number; x: number; y: number; X: string; Y: string }
 /** Alles wat een baan bijzonder maakt. De spelregels en de rijtechniek zijn voor alle banen gelijk. */
 export interface TrackDef {
@@ -20,6 +21,7 @@ export interface TrackDef {
   parapet: [number, number][]; ford: number;
   /** Stukken waar pilaren of containers midden op de weg staan. */ median: [number, number, Timeline | 2][];
   portalBots: number;
+  /** Ravijn: de hoofdweg ligt hier diep tussen steile wanden met de bovenrand op `rim`. */ ravine?: { from: number; to: number; rim: number };
   /** De andere tijd is het verleden in plaats van de toekomst. */ past?: boolean;
 }
 export const WALL = 1.1;
@@ -49,7 +51,11 @@ export interface Edge {
   curv: Float32Array; // kromming 1/m, links positief
   only?: Timeline;
   lips?: number[]; // randen van sprongen
+  cut?: number; // in het heden houdt de weg na dit monster op
+  gap?: [number, number]; // geen wegdek tussen deze monsters
 }
+/** Ligt dit stuk weg er in deze tijd? */
+export const exists = (e: Edge, i: number, t: Timeline) => (e.only === undefined || e.only === t) && (t === 1 || e.cut === undefined || i <= e.cut);
 
 interface Ctl extends P { zP: number; zF: number; wP: number; wF: number }
 
@@ -106,7 +112,6 @@ function finish(e: Edge) {
   }
 }
 
-const smooth = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 
 export let TRACK: TrackDef, LAP = 0, NODES: number[] = [], main: Edge, EDGES: Edge[] = [], PORTALS: PortalDef[] = [], J8_LIP = -1, J8_GAP = 0;
 export let edgeById = new Map<string, Edge>();
@@ -117,7 +122,7 @@ export function onTrack(f: () => void) { listeners.push(f); f(); }
 export function useTrack(id: TrackId) { if (TRACK?.id === id) return; build(DEFS[id]); for (const f of listeners) f(); }
 
 function build(def: TrackDef) {
-  TRACK = def; LAP = def.lap; PORTALS = def.portals;
+  TRACK = def; LAP = def.lap; PORTALS = def.portals.map((p) => ({ ...p }));
   const nodeStation: number[] = [], nodeIdx: number[] = [];
   def.main.forEach((r, i) => { if (r[0].startsWith('N')) { nodeStation.push(r[1]); nodeIdx.push(i); } }); NODES = nodeStation;
   const mctl = def.main.map((r): Ctl => ({ x: r[2], y: r[3], zP: r[4], wP: r[5], zF: r[6], wF: r[7] })), at = (i: number) => mctl[(i + mctl.length) % mctl.length];
@@ -127,7 +132,9 @@ function build(def: TrackDef) {
     const pts: Ctl[] = [mctl[a], ...s.pts.map((p) => ({ x: p[0], y: p[1], zP: p[2], zF: p[3], wP: p[4], wF: p[4] })), mctl[b]];
     // Verbreed de aansluiting niet tot de volle knoopbreedte: de zijroute houdt haar eigen maat.
     pts[0] = { ...pts[0], wP: 14, wF: 14 }; pts[pts.length - 1] = { ...pts[pts.length - 1], wP: 14, wF: 14 };
-    const e = sample(id, 'side', at(a - 1), pts, at(b + 1), nodeStation[s.from], nodeStation[s.to], s.rough, s.linear); e.section = s.section; e.config = s.config; e.only = s.only; return e;
+    const e = sample(id, 'side', at(a - 1), pts, at(b + 1), nodeStation[s.from], nodeStation[s.to], s.rough, s.linear); e.section = s.section; e.config = s.config; e.only = s.only;
+    if (s.leap) { const near = (k: number) => { let b = 1e9, j = 0; for (let i = 0; i < e.n; i++) { const d = Math.hypot(e.x[i] - s.pts[k][0], e.y[i] - s.pts[k][1]); if (d < b) { b = d; j = i; } } return j; }; e.gap = [near(s.leap[0]), near(s.leap[1])]; (e.lips ??= []).push(e.gap[0]); }
+    return e;
   });
   J8_LIP = -1; J8_GAP = 0; const j8 = sides.find((e) => e.id === 'J8'); if (j8) gap(j8);
   for (const j of def.jumps) {
@@ -136,21 +143,24 @@ function build(def: TrackDef) {
     for (let i = lip + 1; i < e.n; i++) { const u = 1 - ((i - lip) * e.step) / 7; if (u <= 0) break; if (j.only !== 1) e.zP[i] += j.h * u; if (j.only !== 0) e.zF[i] += j.h * u; } // steile achterkant
   }
   const portalEdges = PORTALS.map((p) => {
-    const i0 = Math.round((p.from / LAP) * (main.n - 1)), i1 = Math.round((p.to / LAP) * (main.n - 1)), n = i1 - i0 + 1;
+    const a = mainAt(p.from), b = mainAt(p.to), L = p.line, x0 = main.x[a], y0 = main.y[a], tx = main.tx[a], ty = main.ty[a], x1 = x0 + tx * L, y1 = y0 + ty * L, m = Math.hypot(main.x[b] - x1, main.y[b] - y1) * 1.15;
+    const raw: P[] = [], cum = [0]; for (let k = 0; k <= 50; k++) raw.push({ x: x0 + (tx * L * k) / 50, y: y0 + (ty * L * k) / 50 });
+    for (let k = 1; k <= 120; k++) { const u = k / 120, h = 2 * u ** 3 - 3 * u * u + 1, h1 = u ** 3 - 2 * u * u + u, h2 = 3 * u * u - 2 * u ** 3, h3 = u ** 3 - u * u; raw.push({ x: h * x1 + h1 * tx * m + h2 * main.x[b] + h3 * main.tx[b] * m, y: h * y1 + h1 * ty * m + h2 * main.y[b] + h3 * main.ty[b] * m }); }
+    for (let k = 1; k < raw.length; k++) cum.push(cum[k - 1] + Math.hypot(raw[k].x - raw[k - 1].x, raw[k].y - raw[k - 1].y));
+    const len = cum[cum.length - 1], n = Math.round(len / 2) + 1, step = len / (n - 1), rift = Math.round((L - 18) / step);
     const f = () => new Float32Array(n);
-    const e: Edge = { id: p.id, kind: 'portal', from: p.from, to: p.to, rough: [0.5, 0.5], n, step: main.step, length: 0, x: f(), y: f(), zP: f(), zF: f(), wP: f().fill(6.5), wF: f().fill(6.5), tx: f(), ty: f(), curv: f() };
-    const ramp = 0.36;
-    for (let i = 0; i < n; i++) {
-      const u = i / (n - 1), o = p.off * Math.min(smooth(u / ramp), smooth((1 - u) / ramp)), j = i0 + i;
-      e.x[i] = main.x[j] + main.ty[j] * o; e.y[i] = main.y[j] - main.tx[j] * o; // rechts van de rijrichting, links bij een negatieve off
-      e.zP[i] = main.zP[j]; e.zF[i] = main.zF[j];
-      if (i) e.length += Math.hypot(e.x[i] - e.x[i - 1], e.y[i] - e.y[i - 1]);
+    const e: Edge = { id: p.id, kind: 'portal', from: p.from, to: p.to, rough: [0.5, 0.5], n, step, length: len, x: f(), y: f(), zP: f(), zF: f(), wP: f().fill(9), wF: f().fill(9), tx: f(), ty: f(), curv: f(), cut: rift + 2 };
+    for (let i = 0, j = 0; i < n; i++) {
+      while (j < cum.length - 2 && cum[j + 1] < i * step) j++; const k = Math.min(1, (i * step - cum[j]) / (cum[j + 1] - cum[j])), q = mainAt(stationAt(e, i)), w = Math.min(1, Math.max(0, (i - rift) / (n - 1 - rift) / 0.7));
+      e.x[i] = raw[j].x + (raw[j + 1].x - raw[j].x) * k; e.y[i] = raw[j].y + (raw[j + 1].y - raw[j].y) * k;
+      e.zP[i] = main.zP[q]; e.zF[i] = main.zP[q] + (main.zF[q] - main.zP[q]) * w; // tot de scheur even hoog in beide tijden
     }
-    e.step = e.length / (n - 1);
-    finish(e);
+    finish(e); p.at = stationAt(e, rift); const q = mainAt(p.at); p.off = tx * (main.y[q] - e.y[rift]) - ty * (main.x[q] - e.x[rift]);
     return e;
   });
-  EDGES = [main, ...sides, ...portalEdges]; edgeById = new Map(EDGES.map((e) => [e.id, e]));
+  EDGES = [main, ...sides, ...portalEdges];
+  // Een flits boven het ravijn begint bij de rand en eindigt net voor de landing.
+  TRACK = { ...def, rifts: def.rifts.map((r) => ({ ...r, subs: r.subs.map((q): [number, number, string?] => { const e = q[2] ? sides.find((s) => s.id === q[2])! : null; return e?.gap ? [stationAt(e, e.gap[0] + 1), stationAt(e, e.gap[1] - 3), e.id] : q; }) })) }; edgeById = new Map(EDGES.map((e) => [e.id, e]));
   grid.clear();
   EDGES.forEach((e, k) => { for (let i = 0; i < e.n; i++) { const c = key(Math.floor(e.x[i] / CELL), Math.floor(e.y[i] / CELL)); let l = grid.get(c); if (!l) grid.set(c, (l = [])); l.push(k * 65536 + i); } });
 }
@@ -194,13 +204,13 @@ export function stationDelta(a: number, b: number) {
  * Dichtstbijzijnde route. Met `near` tellen alleen routes rond dat station, zodat
  * een parallelle weg elders op de berg nooit voortgang oplevert.
  */
-export function nearest(x: number, y: number, near?: number, window = 130, maxR = 2): Hit | null {
+export function nearest(x: number, y: number, near?: number, window = 130, maxR = 2, t?: Timeline): Hit | null {
   const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
   let bd = 1e12, be: Edge | null = null, bi = 0;
   for (let a = -maxR; a <= maxR; a++) for (let b = -maxR; b <= maxR; b++) {
     const l = grid.get(key(cx + a, cy + b)); if (!l) continue;
     for (const v of l) {
-      const e = EDGES[(v / 65536) | 0], i = v & 65535, dx = x - e.x[i], dy = y - e.y[i];
+      const e = EDGES[(v / 65536) | 0], i = v & 65535; if (t !== undefined && !exists(e, i, t)) continue; const dx = x - e.x[i], dy = y - e.y[i];
       let d = dx * dx + dy * dy;
       if (e.kind !== 'main') d += 0.5; // bij overlap wint de hoofdroute
       if (d < bd && (near === undefined || Math.abs(stationDelta(stationAt(e, i), near)) < window)) { bd = d; be = e; bi = i; }

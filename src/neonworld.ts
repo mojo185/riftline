@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EDGES, PORTALS, WALL, main, mainAt, stationAt, wAt, zAt, type Edge, type Timeline } from './track';
+import { EDGES, edgeById, exists, PORTALS, TRACK, WALL, main, mainAt, stationAt, wAt, zAt, type Edge, type Timeline } from './track';
 import { CELL, FIELD, NX, NY, X0, Y0, seaAt, wallDist } from './terrain';
 import { NS, SEA, STREET } from './neondata';
 import { PILLARS } from './scatter';
@@ -51,7 +51,8 @@ export class NeonWorld extends World {
   /** Loopt langs een weg en geeft stukken waar de rand echt vrij ligt, dus niet in de monding van een andere weg. */
   private runs(e: Edge, t: Timeline, sd: number, f: (i0: number, i1: number) => void, off = WALL) {
     let a = -1; const free = (i: number) => { const o = sd * (wAt(e, i, t) / 2 + off); return wallDist(e.x[i] - e.ty[i] * o, e.y[i] + e.tx[i] * o, t) > off - 0.45; };
-    for (let i = 0; i < e.n; i++) { if (free(i)) { if (a < 0) a = Math.max(0, i - 1); } else if (a >= 0) { if (i - a > 2) f(a, i); a = -1; } } if (a >= 0) f(a, e.n - 1);
+    let end = e.n - 1; while (end > 0 && !exists(e, end, t)) end--;
+    for (let i = 0; i <= end; i++) { if (free(i)) { if (a < 0) a = Math.max(0, i - 1); } else if (a >= 0) { if (i - a > 2) f(a, i); a = -1; } } if (a >= 0) f(a, end);
   }
   private pt(e: Edge, i: number, t: Timeline, o: number, z: number) { return [e.x[i] - e.ty[i] * o - 900, Y(z), 650 - e.y[i] - e.tx[i] * o]; }
   /** Strook tussen twee lijnen langs een weg: [zijwaarts, hoogte] per monster. */
@@ -217,7 +218,7 @@ export class NeonWorld extends World {
       const hull = toW(700, 66, SEA), dk = t ? 0x171b28 : 0x3a1f1d; std.box(hull.x, hull.y + 4, hull.z, 190, 30, 11, 0, dk); std.box(hull.x - 78, hull.y + 20, hull.z, 14, 26, 24, 0, t ? 0x2a3040 : 0xd6d4cc); for (let y = 0; y < 5; y++) lit.box(hull.x - 70.9, hull.y + 14 + y * 4, hull.z, 0.1, 22, 0.9, 0, t ? glow(CY, 1.6) : new THREE.Color(0x1a2226)); seed = 88; for (let a = -4; a < 7; a++) for (let b = -4; b < 5; b++) for (let k = 0, n = Math.floor(range(2, 6)); k < n; k++) this.box40.push({ x: hull.x + a * 12.8, y: hull.y + 9.5 + k * 2.6, z: hull.z + b * 2.7, yaw: 0, c: t ? pick(night) : pick(paint), t, l: 12.2 });
       // Lage kade: meerpalen en lichtmasten
       for (let st = NS.N6 + 30; st < NS.N7; st += 34) { const q = EDGES.find((e) => e.id === 'Q6')!, p = this.at(Math.min(st, q.to - 5), 0, -7.4, q); if (!t) std.box(p.x, Y(STREET) + 0.4, p.z, 0.6, 0.6, 0.9, 0, 0x2a2c2c); }
-      for (let st = NS.N5 + 30; st < NS.N8; st += 46) for (const s of [-1, 1]) { const p = this.at(st, t, s * (wAt(main, mainAt(st), t) / 2 + WALL + 0.35)); std.box(p.x, p.y + 6.5, p.z, 0.24, 0.24, 13, 0, t ? 0x2a2f3a : 0x9aa0a2); std.box(p.x, p.y + 13, p.z, 0.4, 3.2, 0.18, p.yaw, 0x70767a); lit.box(p.x, p.y + 12.88, p.z, 0.3, 3, 0.06, p.yaw, t ? glow(0xbfe8ff, 4) : glow(0xfff2dc, 2.2)); this.lamp(p, t ? glow(0x9fd6ff, 0.42) : glow(0xffe9c8, 0.16), 20, t); }
+      for (let st = NS.N5 + 30; st < NS.N8; st += 46) for (const s of [-1, 1]) { const p = this.at(st, t, s * (wAt(main, mainAt(st), t) / 2 + WALL + 0.35)); if (wallDist(p.x + 900, 650 - p.z, t) < WALL) continue; std.box(p.x, p.y + 6.5, p.z, 0.24, 0.24, 13, 0, t ? 0x2a2f3a : 0x9aa0a2); std.box(p.x, p.y + 13, p.z, 0.4, 3.2, 0.18, p.yaw, 0x70767a); lit.box(p.x, p.y + 12.88, p.z, 0.3, 3, 0.06, p.yaw, t ? glow(0xbfe8ff, 4) : glow(0xfff2dc, 2.2)); this.lamp(p, t ? glow(0x9fd6ff, 0.42) : glow(0xffe9c8, 0.16), 20, t); }
       void con;
     }
     this.containers();
@@ -292,8 +293,16 @@ export class NeonWorld extends World {
       const near = !b.far, h1 = near ? range(26, 74) : range(34, 150), k1 = pick([0x1a2030, 0x141824, 0x232034, 0x1a2a34]); add(1, p.x, p.y, p.z, b.w - 0.1, h1, b.d, b.yaw, k1, 2); if (h1 > 60 && rnd() < 0.6) { const h2 = h1 * range(0.2, 0.5); add(1, p.x, p.y + h1, p.z, b.w * 0.6, h2, b.d * 0.6, b.yaw, k1, 2); lit1.box(p.x, p.y + h1 + h2 + 3, p.z, 0.5, 0.5, 0.5, 0, glow(0xff2a1a, 5)); st1.box(p.x, p.y + h1 + h2 + 1.5, p.z, 0.2, 0.2, 3, 0, 0x222222); }
       if (near && rnd() < 0.5) { const s = pick([-1, 1]), c = glow(pick([CY, MG, AM, 0x8a5cff]), 2.6); for (const e of [-1, 1]) { const u = q((s * b.w) / 2, (e * b.d) / 2, h1 * 0.5 + 2); lit1.box(u[0], u[1], u[2], 0.16, 0.16, h1 * 0.92, b.yaw, c); } }
       if (near && rnd() < 0.42) { const n = pick([0, 1, 2, 3, 4, 5, 7]), H = Math.min(h1 * 0.6, range(12, 24)), W = H / 6.4, c = pick([CY, MG, AM, 0xff4fc0]); for (const e of [-1, 1]) { const u = q(b.w * 0.28, e * (b.d / 2 + W / 2 + 0.4), H / 2 + range(5, 12)); st1.box(u[0], u[1], u[2], 0.5, W + 0.3, H + 0.6, b.yaw, 0x0d0f18); for (const g of [-1, 1]) this.sign(sg1, n, u[0] + f[0] * g * 0.3, u[1], u[2] + f[1] * g * 0.3, W, H, b.yaw + (g > 0 ? 0 : Math.PI), glow(c, 2.8), true); this.lamps.push({ x: u[0] + 900, y: 650 - u[2], z: STREET + 4, r: 22, c: glow(c, 0.55), t: 1 }); } } }
+    // Tegen de gevel: in het heden eindigt de weg achter de beginscheur op een gebouw, in de andere tijd staat er een toren over de weg achter de eindscheur
+    const slab = (t: Timeline, x: number, y: number, dir: number, off: number, d: number, h: number, c: number, style: number) => {
+      const f = [Math.cos(dir), Math.sin(dir)], at = (a: number, s: number) => [x + f[0] * a - f[1] * s, y + f[1] * a + f[0] * s], ok = (s: number) => { for (let a = off; a <= off + d; a += 2) { const [X, Yy] = at(a, s); if (wallDist(X, Yy, t) < WALL + 0.6 && Math.abs(s) > 5) return false; } return true; };
+      let l = -6, r = 6; if (t) { l = -30; r = 30; } else { while (l > -26 && ok(l - 2)) l -= 2; while (r < 26 && ok(r + 2)) r += 2; }
+      const [X, Yy] = at(off + d / 2, (l + r) / 2), p = toW(X, Yy, t ? STREET - 8 : STREET), w = r - l, yaw = dir + Math.PI / 2; add(t, p.x, p.y, p.z, w, h, d, yaw, c, style); return { p: p.clone(), w, yaw };
+    };
+    TRACK.rifts.forEach((b, k) => { const e = edgeById.get(b.lane)!, i = e.cut! - 2, yaw = Math.atan2(e.ty[i], e.tx[i]), g = slab(0, e.x[i], e.y[i], yaw, 10.5, 16, [30, 34, 27][k % 3], [0x9a5a42, 0xb7b9b4, 0x7d4636][k % 3], k % 3 === 1 ? 1 : 0); st0.box(g.p.x, g.p.y + [30, 34, 27][k % 3] + 0.2, g.p.z, g.w + 0.6, 16.8, 0.6, g.yaw, 0xbdb7aa);
+      const o = mainAt(b.out), q = slab(1, main.x[o], main.y[o], Math.atan2(main.ty[o], main.tx[o]), 7, 20, 96, 0x1a2030, 2); for (const s of [-1, 1]) lit1.box(q.p.x + Math.cos(q.yaw) * s * 30, q.p.y + 48, q.p.z - Math.sin(q.yaw) * s * 30, 0.3, 20.4, 92, q.yaw, glow([CY, MG, AM][k % 3], 2.6)); });
     // Straatlantaarns
-    for (let st = 20; st < main.to; st += 38) { const z = this.zone(main, mainAt(st), 0); if (z !== 'city') continue; for (const t of [0, 1] as Timeline[]) { const s = Math.floor(st / 38) % 2 ? 1 : -1, [, sd, li] = this.kits[t], p = this.at(st, t, s * (wAt(main, mainAt(st), t) / 2 + WALL + 0.7)), i = this.at(st, t, s * (wAt(main, mainAt(st), t) / 2 - 1.6)); sd.box(p.x, p.y + 4, p.z, 0.18, 0.18, 9, 0, t ? 0x2a303c : 0x4c5254); sd.beam([p.x, p.y + 8.4, p.z], [i.x, i.y + 8.9, i.z], 0.14, t ? 0x2a303c : 0x4c5254); li.box(i.x, i.y + 8.8, i.z, 1.1, 0.4, 0.1, p.yaw, t ? glow(0xcfefff, 5) : glow(0xfff0d8, 1.1)); if (t) this.lamp(i, glow(0xa8dcff, 0.42), 15, 1); } }
+    for (let st = 20; st < main.to; st += 38) { const z = this.zone(main, mainAt(st), 0); if (z !== 'city') continue; for (const t of [0, 1] as Timeline[]) { const s = Math.floor(st / 38) % 2 ? 1 : -1, [, sd, li] = this.kits[t], p = this.at(st, t, s * (wAt(main, mainAt(st), t) / 2 + WALL + 0.7)), i = this.at(st, t, s * (wAt(main, mainAt(st), t) / 2 - 1.6)); if (wallDist(p.x + 900, 650 - p.z, t) < WALL) continue; sd.box(p.x, p.y + 4, p.z, 0.18, 0.18, 9, 0, t ? 0x2a303c : 0x4c5254); sd.beam([p.x, p.y + 8.4, p.z], [i.x, i.y + 8.9, i.z], 0.14, t ? 0x2a303c : 0x4c5254); li.box(i.x, i.y + 8.8, i.z, 1.1, 0.4, 0.1, p.yaw, t ? glow(0xcfefff, 5) : glow(0xfff0d8, 1.1)); if (t) this.lamp(i, glow(0xa8dcff, 0.42), 15, 1); } }
     roofK.build(this.sides[0]);
     const mat = this.facade(); for (const [k, l] of by) { const t = +k[0] as Timeline, g = box.clone(), im = new THREE.InstancedMesh(g, mat[t], l.length); g.setAttribute('aB', new THREE.InstancedBufferAttribute(new Float32Array(l.flatMap((q) => q.b)), 4)); l.forEach((q, i) => { im.setMatrixAt(i, q.m); im.setColorAt(i, q.c); }); im.castShadow = im.receiveShadow = !t; im.computeBoundingSphere(); this.sides[t].add(im); }
   }

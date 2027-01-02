@@ -1,4 +1,4 @@
-import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, TRACK, WALL, main, nearest, onTrack, roughAt, stationAt, stationDelta, wAt, zAt, type Edge, type Timeline } from './track';
+import { EDGES, J8_GAP, J8_LIP, LAP, PORTALS, TRACK, WALL, edgeById, main, nearest, onTrack, roughAt, stationAt, stationDelta, wAt, zAt, type Edge, type Timeline } from './track';
 import { WN, height, wallDist } from './terrain';
 import { Body, collideBodies, steerLimit, type Chassis } from './body';
 import { solidsNear } from './scatter';
@@ -148,7 +148,7 @@ export class Sim {
 
   private track(c: Car, dt: number) {
     c.prevStation = c.station;
-    const h = nearest(c.x, c.y, c.station, 130);
+    const h = nearest(c.x, c.y, c.station, 130, 2, c.timeline);
     if (!h || h.dist > 60) { this.recover(c); return; }
     const d = stationDelta(h.station, c.station), before = c.progress, old = c.edge, oldI = c.edge === h.edge ? h.i : -1; void old; void oldI;
     c.progress += d; c.station = h.station; c.edge = h.edge; c.side = h.side; c.dist = h.dist;
@@ -176,13 +176,19 @@ export class Sim {
   /** Scheuren. Je stapt vrijwillig in, maar de eindscheur ligt over de hele weg: verder dan daar kom je in de andere tijd nooit. */
   private rift(c: Car, before: number) {
     if (c.branch < 0) {
-      if (c.timeline || c.edge.kind !== 'portal' || Math.abs(c.side) > 4.5) return; const k = TRACK.rifts.findIndex((q) => q.lane === c.edge.id), p = PORTALS.find((q) => q.id === c.edge.id)!;
+      if (c.timeline || c.edge.kind !== 'portal' || Math.abs(c.side) > 7) return; const k = TRACK.rifts.findIndex((q) => q.lane === c.edge.id), p = PORTALS.find((q) => q.id === c.edge.id)!;
       if (k >= 0 && ((before % LAP) + LAP) % LAP < p.at && c.station >= p.at) { c.branch = k; this.shift(c, 1, 'in'); } return;
     }
     const b = TRACK.rifts[c.branch], at = PORTALS.find((q) => q.id === b.lane)!.at, d = stationDelta(c.station, at);
     if (d >= b.out - at || d < -60) { c.branch = -1; const was = c.timeline; c.flash = false; if (was) this.shift(c, 0, 'out'); return; }
-    const sub = b.subs.find(([p, q]) => c.station >= p && c.station < q);
-    if (!c.flash && sub && c.edge === main && c.station < sub[0] + 12) { c.flash = true; this.shift(c, 0, 'subA'); } else if (c.flash && !sub) { c.flash = false; this.shift(c, 1, 'subB'); }
+    const sub = c.flash ? b.subs.find((q) => this.within(c, q)) : b.subs.find((q) => c.station >= q[0] && c.station < q[1] && c.edge.id === (q[2] ?? 'M'));
+    if (!c.flash && sub && c.station < sub[0] + 12) { c.flash = true; this.shift(c, 0, 'subA'); } else if (c.flash && !sub) { c.flash = false; this.shift(c, 1, 'subB'); }
+  }
+  /** Nog binnen de flits? Boven het ravijn telt de vlucht zelf, want daar ligt in het heden alleen de weg eronder. Wie erin valt is meteen terug. */
+  private within(c: Car, q: [number, number, string?]) {
+    if (!q[2]) return c.station >= q[0] && c.station < q[1];
+    const e = edgeById.get(q[2])!, [a, z] = e.gap!, dx = e.x[z] - e.x[a], dy = e.y[z] - e.y[a], l = Math.hypot(dx, dy), u = ((c.x - e.x[a]) * dx + (c.y - e.y[a]) * dy) / l;
+    return u > -6 && u < l - 6 && !c.grounded && Math.abs(c.station - q[0]) < 90;
   }
   private shift(c: Car, t: Timeline, kind: 'in' | 'out' | 'subA' | 'subB') {
     c.timeline = t; c.lastPortal = this.time; const low = height(c.x, c.y, t) - c.z; if (low > 0) { c.body.p[1] += low; this.sync(c); }
@@ -269,21 +275,22 @@ export class Sim {
   private mainDist(c: Car) { const i = Math.round((c.station / LAP) * (main.n - 1)); return Math.hypot(main.x[i] - c.x, main.y[i] - c.y); }
 
   private choose(c: Car) {
+    const t: Timeline = c.flash ? 1 : c.timeline; // een flits door het heden verandert de route niet
     // Eén beslissing per splitsing of portal, ruim vooraf.
     if (c.route && (c.station > c.route.to - 4 || stationDelta(c.station, c.route.from) < -160)) c.route = null;
     if (c.route || c.edge.kind !== 'main') return;
     const cands = EDGES.filter((e) => e.kind !== 'main' && e.from - c.station > 12 && e.from - c.station < 70);
     if (!cands.length) return;
     const key = cands[0].from + c.lap * 10000; if (c.decided === key) return; c.decided = key;
-    if (cands[0].kind === 'portal') { if (!c.timeline && this.rnd() < TRACK.portalBots) c.route = cands[0]; return; }
-    const open = cands.filter((e) => isOpen(e, this.sections, c.timeline));
-    const pick = open[0], cl = c.spec.id === 'buggy' ? 0 : c.spec.id === 'rally' ? 1 : 2; if (pick && this.rnd() < TRACK.side[pick.id].bots[cl]) { c.route = pick; return; }
-    const rest = cands.find((e) => e !== pick && isLittered(e, this.sections, c.timeline) && canPass(e, this.sections, c.timeline)); if (rest && this.rnd() < TRACK.side[rest.id].bots[cl] * 0.4) c.route = rest;
+    if (cands[0].kind === 'portal') { if (!t && this.rnd() < TRACK.portalBots) c.route = cands[0]; return; }
+    const open = cands.filter((e) => isOpen(e, this.sections, t));
+    const any = open.sort((a, b) => Number(b.only !== undefined) - Number(a.only !== undefined)), cl = c.spec.id === 'buggy' ? 0 : c.spec.id === 'rally' ? 1 : 2; for (const pick of any) if (this.rnd() < TRACK.side[pick.id].bots[cl]) { c.route = pick; return; }
+    const rest = cands.find((e) => !any.includes(e) && isLittered(e, this.sections, t) && canPass(e, this.sections, t)); if (rest && this.rnd() < TRACK.side[rest.id].bots[cl] * 0.4) c.route = rest;
   }
 
   private drive(c: Car, dt: number) {
     if (!this.started) return;
-    if (c.route && !canPass(c.route, this.sections, c.timeline) && c.edge !== c.route) c.route = null;
+    if (c.route && !canPass(c.route, this.sections, c.flash ? 1 : c.timeline) && c.edge !== c.route) c.route = null;
     this.choose(c);
     const v = Math.hypot(c.vx, c.vy), t = c.timeline;
     // Zijwaarts ontwijken van trager verkeer
@@ -315,10 +322,10 @@ export class Sim {
       const p = this.ahead(c, m), k = Math.max(0.002, Math.abs(p.e.curv[p.i]));
       const narrow = wAt(p.e, p.i, t) < 6 ? 0.9 : 1;
       let vc = Math.sqrt((c.spec.chassis.grip * 13.5 * 0.6) / k) * c.skill * narrow;
-      if (p.e.kind === 'portal') vc = Math.min(vc, 30);
       if (p.e.kind === 'side' && p.i * p.e.step < 30) vc = Math.min(vc, p.e.id === 'X4' ? 25 : 33);
       if (dodge !== null && p.e === e && nearRow(e, p.i)) vc = Math.min(vc, 31 * c.skill);
       if (p.e.id === 'J8' && Math.abs(p.i - J8_LIP) < 10) vc = Math.max(vc, 26);
+      if (p.e.gap && p.i < p.e.gap[1] && p.i > p.e.gap[0] - 12) vc = 35;
       target = Math.min(target, Math.sqrt(vc * vc + 2 * 9 * m));
     }
     // Wie ver voor de mensen uit ligt neemt gas terug. Niemand krijgt extra snelheid.

@@ -48,12 +48,13 @@ export const NEON: TrackDef = {
     Q6: { from: 6, to: 7, rough: [0.8, 0.8], only: 0, bots: [0.4, 0.45, 0.3], pts: [[640, 200, 1498, 1502, 9], [740, 188, 1496.6, 1502, 9], [820, 186, 1498, 1502, 9]] },
     F7: { from: 8, to: 9, rough: [0.3, 0.3], only: 1, bots: [0.45, 0.5, 0.3], pts: [[1225, 282, 1503, 1514, 9], [1330, 345, 1503, 1527, 9], [1425, 430, 1503, 1531, 9], [1478, 535, 1503, 1520, 9], [1505, 615, 1503, 1508, 9]] },
   },
+  // Steeds in een bocht van de hoofdweg: sturen houdt je in het heden, rechtdoor is door de gevel heen.
   portals: [
-    { id: 'PT1', from: S.a5 + 45, to: S.a5 + 185, at: S.a5 + 115, off: 19 },
-    { id: 'PT2', from: S.N2 + 115, to: S.N2 + 255, at: S.N2 + 180, off: 18 },
-    { id: 'PT3', from: S.N7 + 60, to: S.N7 + 200, at: S.N7 + 130, off: 18 },
+    { id: 'PT1', from: 510, to: 830, line: 110, block: 'tower', at: 0, off: 0 },
+    { id: 'PT2', from: 1920, to: 2170, line: 110, block: 'tower', at: 0, off: 0 },
+    { id: 'PT3', from: 3160, to: 3400, line: 110, block: 'tower', at: 0, off: 0 },
   ],
-  rifts: [{ lane: 'PT1', out: S.N2 + 20, subs: [[S.N1 + 57, S.N1 + 107]] }, { lane: 'PT2', out: S.N6 + 3, subs: [[S.d2 + 12, S.d2 + 60]] }, { lane: 'PT3', out: S.h1 + 40, subs: [[S.N8 + 78, S.N8 + 128]] }],
+  rifts: [{ lane: 'PT1', out: S.N2 + 20, subs: [[S.N1 + 57, S.N1 + 107]], end: 'tower' }, { lane: 'PT2', out: S.N6 + 3, subs: [[S.d2 + 12, S.d2 + 60]], end: 'tower' }, { lane: 'PT3', out: S.h1 + 40, subs: [[S.N8 + 78, S.N8 + 128]], end: 'tower' }],
   sections: [{ id: 'S5', anchor: 'A5', label: 'Werfsteun', AL: S.N2 + 150, LV: S.N2 + 230, DL: S.N4, MG: S.N5, ...spot(S.N4 - 45, 9.7), X: 'X5', Y: 'Y5' }],
   jumps: [
     { edge: 'M', at: S.d1 + 45, run: 16, h: 1.3, only: 0 }, { edge: 'M', at: S.d2 + 50, run: 14, h: 1.0, only: 0 }, { edge: 'M', at: S.f2 + 20, run: 16, h: 1.2, only: 0 },
@@ -62,5 +63,5 @@ export const NEON: TrackDef = {
   ],
   rough: (s, t) => (t ? 0.3 : between(s, 'd1', 'N5') ? 1.15 : between(s, 'a1', 'a6') ? 0.55 : between(s, 'N8', 'N9') ? 0.6 : 0.38),
   city: true, parapet: [], ford: SEA + 1.8,
-  median: [[S.b2 - 10, S.b5 + 40, 0], [S.e2 - 20, S.e3 + 20, 2]], portalBots: 0.4,
+  median: [[S.b2 - 10, S.b5 + 40, 0], [S.e2 - 20, S.e3 - 70, 2]], portalBots: 0.4,
 };

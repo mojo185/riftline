@@ -20,8 +20,8 @@ export class Hud {
     this.base.width = 300; this.base.height = 225; const g = this.base.getContext('2d')!; g.lineCap = 'round'; g.lineJoin = 'round';
     const path = (e: (typeof EDGES)[0]) => { g.beginPath(); for (let i = 0; i < e.n; i += 4) g.lineTo(...this.xy(e.x[i], e.y[i])); if (e.kind === 'main') g.closePath(); };
     for (const [w, c] of [[9, 'rgba(0,0,0,.55)'], [5, '#e9e4d8']] as [number, string][]) { path(main); g.lineWidth = w; g.strokeStyle = c; g.stroke(); }
-    g.lineWidth = 2; g.strokeStyle = 'rgba(233,228,216,.55)'; for (const e of EDGES) if (e.kind === 'side') { path(e); g.stroke(); }
-    g.fillStyle = '#6fdcf5'; for (const p of PORTALS) { const i = Math.round((p.at / LAP) * (main.n - 1)); g.beginPath(); g.arc(...this.xy(main.x[i], main.y[i]), 6, 0, 7); g.fill(); }
+    g.lineWidth = 2; g.strokeStyle = 'rgba(233,228,216,.55)'; for (const e of EDGES) if (e.kind !== 'main') { path(e); g.stroke(); }
+    g.fillStyle = '#6fdcf5'; for (const p of PORTALS) { const i = Math.round((p.at / LAP) * (main.n - 1)); g.beginPath(); g.arc(...this.xy(main.x[i] + main.ty[i] * p.off, main.y[i] - main.tx[i] * p.off), 6, 0, 7); g.fill(); }
     g.fillStyle = '#ff9a3d'; for (const r of TRACK.rifts) { const i = Math.round((r.out / LAP) * (main.n - 1)); g.beginPath(); g.arc(...this.xy(main.x[i], main.y[i]), 5, 0, 7); g.fill(); }
   }
   private xy(x: number, y: number): [number, number] { return [12 + ((x - 60) / 1680) * 276, 212 - ((y - 80) / 1230) * 200]; }
@@ -40,7 +40,7 @@ export class Hud {
     this.msgT -= dt; if (this.msgT < 0) $('msg').style.opacity = '0'; this.noteT -= dt; if (this.noteT < 0) $('note').style.opacity = '0';
     let hint = ''; if (me.wrongWay > 1.2) hint = 'Verkeerde richting'; else if (me.stuck > 2.5) hint = 'Vast? Druk op Herstel (R)'; else if (me.edge === main) {
       const a = TURNS.map((q) => ({ ...q, d: q.e.from - me.station })).filter((q) => q.d > -15 && q.d < 190 && !(q.e.kind === 'portal' && me.timeline) && canPass(q.e, sim.sections, me.timeline)).sort((p, q) => Number(isLittered(p.e, sim.sections, me.timeline)) - Number(isLittered(q.e, sim.sections, me.timeline)) || p.d - q.d)[0];
-      if (a) { const n = a.e.kind === 'portal' ? `Scheur naar ${TRACK.past ? 'het verleden' : 'de toekomst'}` : isLittered(a.e, sim.sections, me.timeline) ? 'Zijroute met obstakels' : 'Zijroute'; hint = a.left ? `◀ ${n}` : `${n} ▶`; } }
+      if (a) { const n = a.e.kind === 'portal' ? `Scheur naar ${TRACK.past ? 'het verleden' : 'de toekomst'}` : isLittered(a.e, sim.sections, me.timeline) ? 'Zijroute met obstakels' : 'Zijroute'; hint = a.e.kind === 'portal' ? `▲ ${n}: rechtdoor` : a.left ? `◀ ${n}` : `${n} ▶`; } }
     const exit = me.branch >= 0 ? stationDelta(TRACK.rifts[me.branch].out, me.station) : 999; if (!hint && exit > 0 && exit < 170) hint = 'Scheur terug naar het heden';
     if (!hint) for (const s of sim.sections) { const dx = s.ax - me.x, dy = s.ay - me.y, f = dx * Math.cos(me.yaw) + dy * Math.sin(me.yaw), l = dy * Math.cos(me.yaw) - dx * Math.sin(me.yaw); if (s.t === me.timeline && s.integrity > 0 && f > 4 && f < 130 && Math.abs(l) < 60) hint = `${l > 0 ? '◀ ' : ''}Breekbaar: ${s.label}${l > 0 ? '' : ' ▶'}`; }
     this.set('hint', hint);

@@ -51,7 +51,7 @@ export class DualWorld extends World {
     const lit = new Kit(new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), false);
     for (const e of EDGES) for (const s of [-1, 1]) {
       const at = (i: number, o: number) => { const q = s * (wAt(e, i, 1) / 2 + o), x = e.x[i] - e.ty[i] * q, y = e.y[i] + e.tx[i] * q; return [x - 900, height(x, y, 1) + 0.07 - 1490, 650 - y]; };
-      const st = 2, col = e === main ? CY : VI; for (let i = 0; i + st < e.n; i += st) {
+      const st = 2, col = e === main ? CY : VI; for (let i = e.gap ? e.gap[1] + 12 : 0; i + st < e.n; i += st) { // op de houten brug liggen planken
         if (e === main ? Math.floor(i / 60) % 7 === 6 : i % 10 > 5) continue; // hier en daar uitgevallen, zijroutes gestippeld
         const q = s * wAt(e, i, 1) / 2, x = e.x[i] - e.ty[i] * q, y = e.y[i] + e.tx[i] * q; if (roadDist(x, y, 1) < -0.8 || roadDist(e.x[i], e.y[i], 1) > 0) continue;
         const a = at(i, -0.35), b = at(i, -0.1), c = at(i + st, -0.1), d = at(i + st, -0.35); if (Math.abs(a[1] - d[1]) > 1.6) continue; if (s > 0) lit.quad(a, d, c, b, col); else lit.quad(a, b, c, d, col);

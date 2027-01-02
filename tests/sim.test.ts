@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EDGES, LAP, PORTALS, TRACK, edgeById, WALL, main, mainAt, nearest, useTrack, wAt, zAt, type Timeline } from '../src/track';
-import { height, wallDist } from '../src/terrain';
+import { EDGES, LAP, PORTALS, TRACK, edgeById, WALL, main, mainAt, nearest, exists, stationAt, useTrack, wAt, zAt, type Timeline } from '../src/track';
+import { height, roadDist, wallDist } from '../src/terrain';
 import { SPECS, Sim } from '../src/sim';
 import { Body } from '../src/body';
 import { canPass, createSections, hurt, isOpen, stepSections, type Racer } from '../src/sections';
@@ -14,6 +14,7 @@ describe('baan', () => {
   it('legt het wegdek op de ontworpen hoogte, in beide tijdlijnen', () => {
     const bad: string[] = [];
     for (const t of [0, 1] as Timeline[]) for (const e of EDGES) for (let i = 4; i < e.n - 4; i += 3) {
+      if (!exists(e, i, t) || (e.gap && i >= e.gap[0] - 1 && i <= e.gap[1] + 1)) continue;
       const d = Math.abs(height(e.x[i], e.y[i], t) - zAt(e, i, t));
       if (d > 0.9 && e.id !== 'J8') bad.push(`${e.id}@${i} t${t} ${d.toFixed(2)}`);
     }
@@ -98,7 +99,7 @@ describe('Neon Divide', () => {
   beforeAll(() => useTrack('neon')); afterAll(() => useTrack('dual'));
   it('heeft wegen op de ontworpen hoogte, met veel verschil tussen heden en toekomst', () => {
     let most = 0; const bad: string[] = [];
-    for (const t of [0, 1] as Timeline[]) for (const e of EDGES) { if (e.only !== undefined && e.only !== t) continue; for (let i = 4; i < e.n - 4; i += 3) { if (e.lips?.some((l) => i > l - 2 && i < l + 6)) continue; if (Math.abs(height(e.x[i], e.y[i], t) - zAt(e, i, t)) > 0.7) bad.push(`${e.id}@${i} t${t}`); if (wallDist(e.x[i], e.y[i], t) > -1.8) bad.push(`smal ${e.id}@${i}`); if (e === main) most = Math.max(most, zAt(e, i, 1) - zAt(e, i, 0)); } }
+    for (const t of [0, 1] as Timeline[]) for (const e of EDGES) { for (let i = 4; i < e.n - 4; i += 3) { if (!exists(e, i, t)) continue; if (e.lips?.some((l) => i > l - 2 && i < l + 6)) continue; if (Math.abs(height(e.x[i], e.y[i], t) - zAt(e, i, t)) > 0.7) bad.push(`${e.id}@${i} t${t}`); if (wallDist(e.x[i], e.y[i], t) > -1.8) bad.push(`smal ${e.id}@${i}`); if (e === main) most = Math.max(most, zAt(e, i, 1) - zAt(e, i, 0)); } }
     expect(bad).toEqual([]); expect(most).toBeGreaterThan(20);
   });
   it('legt de activatielijn minstens negen seconden voor de splitsing', () => { const s = TRACK.sections[0]; expect((s.DL - s.AL) / (49 * 1.24)).toBeGreaterThan(9); });
@@ -138,11 +139,24 @@ describe('scheuren', () => {
     expect(s.cars.every((c) => c.finished > 0)).toBe(true); expect(ins).toBeGreaterThan(5); expect(subs).toBeGreaterThan(5); expect(outs).toBeGreaterThan(0); expect(wrong).toBe(0); useTrack('dual');
   }, 90000);
   it('hebben aan beide kanten een even hoge weg', () => {
-    for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const b of TRACK.rifts) { const i = mainAt(b.out), e = edgeById.get(b.lane)!, k = Math.round(e.n / 2); expect(Math.abs(main.zP[i] - main.zF[i])).toBeLessThan(0.8); expect(Math.abs(e.zP[k] - e.zF[k])).toBeLessThan(0.8); } } useTrack('dual');
+    for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const b of TRACK.rifts) { const i = mainAt(b.out), e = edgeById.get(b.lane)!, k = e.cut! - 2; expect(Math.abs(main.zP[i] - main.zF[i])).toBeLessThan(0.8); expect(Math.abs(e.zP[k] - e.zF[k])).toBeLessThan(0.8); } } useTrack('dual');
   });
+  it('staan recht vooruit in een bocht van de hoofdweg, en in het heden is de weg daar op', () => {
+    for (const id of ['dual', 'past', 'neon'] as const) { useTrack(id); for (const p of PORTALS) { const e = edgeById.get(p.id)!, a = mainAt(p.from), i = e.cut! - 2, far = Math.round(i + 24 / e.step);
+      const ahead = (e.x[i] - main.x[a]) * main.tx[a] + (e.y[i] - main.y[a]) * main.ty[a], side = (e.x[i] - main.x[a]) * main.ty[a] - (e.y[i] - main.y[a]) * main.tx[a];
+      expect(Math.abs(side)).toBeLessThan(1); expect(ahead).toBeGreaterThan(80); expect(Math.abs(p.off)).toBeGreaterThan(18); expect(exists(e, far, 0)).toBe(false); expect(roadDist(e.x[far], e.y[far], 0)).toBeGreaterThan(4); expect(roadDist(e.x[far], e.y[far], 1)).toBeLessThan(0); } } useTrack('dual');
+  }, 60000);
+  it.each(['dual', 'past'] as const)('laten je op %s over het ravijn springen en flitsen, en wie te traag is valt en gaat beneden verder', (id) => {
+    useTrack(id); const e = edgeById.get('L2')!; for (const cls of [0, 1, 2]) for (const v of [10, 30, 38]) {
+      const s = new Sim(3, null, 5), c = s.cars[cls === 0 ? 2 : cls === 1 ? 0 : 1]; s.cars.splice(0, 99, c); s.started = true; s.time = 5; const i = e.gap![0] - Math.round((v < 20 ? 12 : 45) / e.step), st = stationAt(e, i); Object.assign(c, { timeline: 1, branch: 0, flash: false, progress: st, station: st, prevStation: st, lap: 1, skill: 1, lane: 0, edge: e, route: e });
+      c.body.place(e.x[i], e.y[i], height(e.x[i], e.y[i], 1), Math.atan2(e.ty[i], e.tx[i]), v); const log: string[] = []; let low = 1e9, rec = 0;
+      while (s.time < 25 && c.station < 1150) { s.step(1 / 60); if (v < 20 && c.edge === e && !log.length) c.input.throttle = 0; for (const q of s.events) { if (q.type === 'portal') log.push(q.kind); if (q.type === 'recover' || q.type === 'wreck') rec++; } if (c.station < 1040) low = Math.min(low, c.z); }
+      expect([cls, v, log.join(), v > 20 ? rec : 0, c.station >= 1150, c.timeline, c.flash]).toEqual([cls, v, 'subA,subB', 0, true, 1, false]); if (v > 20) expect(low).toBeGreaterThan(1538); }
+    useTrack('dual');
+  }, 60000);
   it.each(['dual', 'past', 'neon'] as const)('laten verkeer in het heden niet mee en botsen er niet op (%s)', (id) => {
     useTrack(id); const at = (s: Sim, k: number, st: number, lift: number) => { const c = s.cars[k], i = mainAt(st); Object.assign(c, { timeline: 0, branch: -1, flash: false, progress: st, station: st, prevStation: st, lap: 1, skill: 1, lane: 0 }); c.body.place(main.x[i], main.y[i], height(main.x[i], main.y[i], 0) + lift, Math.atan2(main.ty[i], main.tx[i]), 30); return c; };
-    for (const b of TRACK.rifts) for (const [p, q] of b.subs) for (const lift of [0, 2, 5, 9]) { // ook wie hoog door de lucht komt, blijft in het heden
+    for (const b of TRACK.rifts) for (const [p, q, id] of b.subs) for (const lift of [0, 2, 5, 9]) { if (id && lift) continue; // ook wie hoog door de lucht komt, blijft in het heden
       const s = new Sim(3, null, 5); s.cars.length = 1; s.started = true; s.time = 5; const c = at(s, 0, p - 15, lift); let wrong = 0; while (s.time < 15 && c.station < q + 15) { s.step(1 / 60); if (c.timeline || c.branch >= 0 || c.flash) wrong++; } expect([p, lift, wrong, c.station > q]).toEqual([p, lift, 0, true]);
     }
     const hit = (flash: boolean) => { const s = new Sim(3, null, 5); s.cars.length = 2; s.started = true; s.time = 5; const sub = TRACK.rifts[0].subs[0], x = at(s, 0, sub[0] + 20, 0), y = at(s, 1, sub[0] + 20, 0); y.body.p[0] += 0.8; y.body.p[2] += 0.5; if (flash) { y.branch = 0; y.flash = true; } const v = [...x.body.p], w = [...y.body.p]; (s as unknown as { collide(): void }).collide(); return [...x.body.p.map((k, i) => k - v[i]), ...y.body.p.map((k, i) => k - w[i])].some((k) => Math.abs(k) > 1e-9); };

@@ -11,9 +11,10 @@ const MAIN: TrackDef['main'] = [
   ["a5", 555.0, 250.0, 590.0, 1568.0, 18.0, 1568.0, 16.0],
   ["a6", 665.0, 205.0, 490.0, 1555.0, 16.0, 1555.0, 16.0],
   ["N1", 756.0, 190.0, 400.0, 1546.0, 18.0, 1546.0, 18.0],
-  ["b1", 848.0, 175.0, 310.0, 1540.0, 10.0, 1546.0, 12.0],
-  ["b2", 959.0, 205.0, 205.0, 1536.0, 10.0, 1546.0, 12.0],
-  ["b3", 1082.0, 310.0, 145.0, 1537.0, 10.0, 1544.0, 12.0],
+  ["b0", 802.0, 179.5, 355.0, 1545.0, 13.0, 1545.0, 13.0],
+  ["b1", 848.0, 175.0, 310.0, 1537.0, 11.0, 1537.0, 11.0],
+  ["b2", 959.0, 205.0, 205.0, 1531.0, 9.0, 1531.0, 9.0],
+  ["b3", 1082.0, 310.0, 145.0, 1534.0, 9.0, 1534.0, 9.0],
   ["N2", 1199.0, 420.0, 180.0, 1542.0, 14.0, 1542.0, 14.0],
   ["c1", 1283.0, 500.0, 205.0, 1549.0, 11.0, 1549.0, 12.0],
   ["c2", 1369.0, 560.0, 265.0, 1555.0, 10.0, 1555.0, 11.0],
@@ -57,6 +58,8 @@ const MAIN: TrackDef['main'] = [
 // Punten per zijroute: [x, y, zPresent, zFuture, breedte]
 const SIDE: Record<string, { from: number; to: number; pts: number[][] }> = {
   K2: {"from": 1, "to": 2, "pts": [[222.0, 335.0, 1545.0, 1545.0, 6.5], [258.0, 270.0, 1546.0, 1546.0, 6.5], [325.0, 205.0, 1544.0, 1544.0, 6.5]]},
+  // Weg in de ravijnwand, alleen in de andere tijd: een houten brug die halverwege ophoudt, en dan over het ravijn heen.
+  L2: {"from": 1, "to": 2, "pts": [[188.4, 343.8, 1546.6, 1546.6, 8], [194.4, 295.4, 1547, 1547, 7.5], [210.5, 244.2, 1546.8, 1546.8, 7.5], [238.9, 193.0, 1547, 1547, 7], [251.5, 175.0, 1549, 1549, 7], [272.5, 145.0, 1541.8, 1541.8, 11], [289.7, 128.1, 1538.6, 1538.6, 12], [312.8, 118.3, 1537.6, 1537.6, 11], [338.0, 117.9, 1537.6, 1537.6, 10], [359.6, 125.7, 1538.4, 1538.4, 10], [390, 157, 1540.4, 1540.4, 11]]},
   X4: {"from": 3, "to": 4, "pts": [[905.0, 215.0, 1511.0, 1512.0, 7.5], [1030.0, 212.0, 1509.0, 1510.0, 7.5]]},
   Y4: {"from": 3, "to": 4, "pts": [[905.0, 240.0, 1503.0, 1503.0, 8.0], [970.0, 250.0, 1497.5, 1497.5, 8.0], [1035.0, 235.0, 1502.0, 1502.0, 8.0]]},
   X6: {"from": 5, "to": 6, "pts": [[1235.0, 215.0, 1522.0, 1522.0, 8.0], [1300.0, 250.0, 1533.0, 1533.0, 8.0], [1345.0, 305.0, 1544.0, 1544.0, 8.0], [1380.0, 365.0, 1554.0, 1554.0, 8.0]]},
@@ -66,8 +69,8 @@ const SIDE: Record<string, { from: number; to: number; pts: number[][] }> = {
   Y10: {"from": 9, "to": 10, "pts": [[1015.0, 1050.0, 1571.0, 1571.0, 10.0], [930.0, 1048.0, 1571.0, 1571.0, 10.0], [845.0, 1050.0, 1573.0, 1573.0, 10.0]]},
 };
 
-const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linear' | 'bots' | 'rows' | 'worn'>> = {
-  K2: { rough: [1.2, 1.2], bots: [0.45, 0.4, 0.35] }, J8: { rough: [1.0, 1.0], linear: true, bots: [0.7, 0.55, 0.45] },
+const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linear' | 'bots' | 'rows' | 'worn' | 'only' | 'leap'>> = {
+  K2: { rough: [1.8, 2.5], bots: [0.45, 0.4, 0.35] }, L2: { rough: [0.8, 0.8], only: 1, linear: true, leap: [4, 5], bots: [0.85, 0.85, 0.75] }, J8: { rough: [1.0, 1.0], linear: true, bots: [0.7, 0.55, 0.45] },
   X4: { worn: 4.2, rough: [3, 3], section: 'S4', config: 'A', bots: [0.35, 0.5, 0.12] }, Y4: { rough: [3, 3], section: 'S4', config: 'B', bots: [0.35, 0.1, 0.7] },
   X6: { rough: [3.4, 3.4], section: 'S6', config: 'A', bots: [0.5, 0.2, 0.7] }, Y6: { rough: [2.4, 2.4], section: 'S6', config: 'B', bots: [0.6, 0.7, 0.35] },
   X10: { rows: 1, rough: [0.5, 0.5], section: 'S10', config: 'A', bots: [0.35, 0.6, 0.05] }, Y10: { rough: [1.3, 1.3], section: 'S10', config: 'B', bots: [0.45, 0.3, 0.7] },
@@ -75,15 +78,15 @@ const META: Record<string, Pick<SideDef, 'rough' | 'section' | 'config' | 'linea
 export const DUAL: TrackDef = {
   id: 'dual', name: 'Dual Peaks', blurb: 'Bergpas, dam en mijn. Van nu naar de toekomst.', lap: 4346, main: MAIN,
   side: Object.fromEntries(Object.entries(SIDE).map(([k, s]) => [k, { ...s, ...META[k] }])),
-  portals: [{ id: 'PT1', from: 485, to: 625, at: 555, off: 15 }, { id: 'PT2', from: 1635, to: 1772, at: 1702, off: -12 }, { id: 'PT3', from: 3254, to: 3386, at: 3320, off: 13 }],
+portals: [{ id: 'PT1', from: 330, to: 530, line: 110, block: 'forest', at: 0, off: 0 }, { id: 'PT2', from: 1550, to: 1790, line: 110, block: 'cliff', at: 0, off: 0 }, { id: 'PT3', from: 3170, to: 3400, line: 110, block: 'cliff', at: 0, off: 0 }],
   // Bos, rivier en mijn, dam. De rest van de ronde is altijd heden.
-  rifts: [{ lane: 'PT1', out: 1283, subs: [[702, 752]] }, { lane: 'PT2', out: 2930, subs: [[2650, 2702]], air: 'J8' }, { lane: 'PT3', out: 3972, subs: [[3432, 3482]] }],
+  rifts: [{ lane: 'PT1', out: 1283, subs: [[702, 752], [0, 0, 'L2']], end: 'cliff' }, { lane: 'PT2', out: 2930, subs: [[2650, 2702]], air: 'J8', end: 'cliff' }, { lane: 'PT3', out: 3972, subs: [[3432, 3482]], end: 'forest' }],
   sections: [
     { id: 'S4', anchor: 'A4', label: 'Schraagbrug', AL: 1580, LV: 1606, DL: 1829, MG: 2095, x: 817.9, y: 241.9, X: 'X4', Y: 'Y4' },
     { id: 'S6', anchor: 'A6', label: 'Mijnsteun M-05', AL: 1760, LV: 1829, DL: 2166, MG: 2629, x: 1126.2, y: 223.9, X: 'X6', Y: 'Y6' },
     { id: 'S10', anchor: 'A10', label: 'Hijstoren', AL: 3195, LV: 3243, DL: 3511, MG: 3852, x: 1122.8, y: 1014.8, X: 'X10', Y: 'Y10' },
   ],
-  jumps: [{ edge: 'M', at: 700, run: 24, h: 1.9, only: 1 }, { edge: 'M', at: 2648, run: 22, h: 1.5, only: 1 }, { edge: 'M', at: 3430, run: 26, h: 2.3, only: 1 }], rough: () => 0.6, city: false, parapet: [[3556, 3828]], ford: 1494.4, median: [], portalBots: 0.45,
+  jumps: [{ edge: 'M', at: 700, run: 24, h: 1.9, only: 1 }, { edge: 'M', at: 2648, run: 22, h: 1.5, only: 1 }, { edge: 'M', at: 3430, run: 26, h: 2.3, only: 1 }], rough: (s) => (s > 830 && s < 1130 ? 1.9 : 0.6), city: false, parapet: [[3556, 3828]], ford: 1494.4, ravine: { from: 790, to: 1165, rim: 1546 }, median: [], portalBots: 0.45,
 };
 
 /** Dual Peaks als race naar het verleden: dezelfde plattegrond, en het verleden heeft de hoogtes van het heden. */

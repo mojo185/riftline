@@ -59,7 +59,7 @@ export class Rifts {
       const e = edgeById.get(b.lane)!, at = PORTALS.find((p) => p.id === b.lane)!.at; let i = 0; while (i < e.n - 1 && stationAt(e, i) < at) i++;
       put('in', 0, e, i, 9.6, 12.5, k); const o = mainAt(b.out); put('out', 1, main, o, wAt(main, o, 1) + 8, 21, k);
       if (b.air) { const a = edgeById.get(b.air)!; let j = 0; while (j < a.n - 1 && stationAt(a, j) < b.out) j++; put('out', 1, a, j, wAt(a, j, 1) + 9, 21, k, -4); }
-      for (const [s, t] of b.subs) { const p = mainAt(s), q = mainAt(t); put('subA', 1, main, p, wAt(main, p, 1) + 7, 17, k, 0); put('subB', 0, main, q, wAt(main, q, 1) + 7, 17, k, 0); }
+      for (const [s, t, id] of b.subs) { if (id) { const l = edgeById.get(id)!, idx = (st: number) => Math.round(((st - l.from) / (l.to - l.from)) * (l.n - 1)); put('subA', 1, l, idx(s), 15, 17, k, -2.5); put('subB', 0, l, idx(t), 17, 17, k, -2.5); continue; } const p = mainAt(s), q = mainAt(t); put('subA', 1, main, p, wAt(main, p, 1) + 7, 17, k, 0); put('subB', 0, main, q, wAt(main, q, 1) + 7, 17, k, 0); }
     });
     this.lookouts();
     this.rubble(city); world.group.add(this.group);
@@ -104,10 +104,10 @@ export class Rifts {
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }` })); m.renderOrder = 2; this.group.add(m); this.cracks.push({ m, r }); }
-    // Ledborden met gele pijlen naar elke beginscheur
+    // Ledborden in de buitenbocht: de gele pijlen wijzen waar de weg heen gaat, de scheur staat rechtdoor
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const x = cv.getContext('2d')!; x.fillStyle = '#0b0c0e'; x.fillRect(0, 0, 256, 128); x.strokeStyle = '#ffc21a'; x.lineWidth = 20; for (const a of [30, 104, 178]) { x.beginPath(); x.moveTo(a, 20); x.lineTo(a + 44, 64); x.lineTo(a, 108); x.stroke(); } const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; const tl = tx.clone(); tl.wrapS = THREE.RepeatWrapping; tl.repeat.x = -1; tl.offset.x = 1; tl.needsUpdate = true;
     const led = [tx, tl].map((t) => new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(1.9, 1.9, 1.9) })), post = new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.6, metalness: 0.5 });
-    for (const p of PORTALS) { const e = edgeById.get(p.id)!, right = p.off > 0, sd = right ? 1 : -1; for (const [st, off] of [[p.from - 42, 2.4], [p.from - 22, 2.4], [p.from - 2, 2.6]]) { const i = mainAt(st), w = sd * (wAt(main, i, 0) / 2 + off), X = main.x[i] + main.ty[i] * w, Y = main.y[i] - main.tx[i] * w, b = new THREE.Group(); toW(X, Y, Math.max(height(X, Y, 0), zAt(main, i, 0) - 0.6), b.position); b.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + sd * 0.25; const f = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), led[right ? 0 : 1]); f.position.set(0, 2.1, 0.1); const k = new THREE.Mesh(new THREE.BoxGeometry(3.15, 1.65, 0.16), post); k.position.y = 2.1; b.add(f, k); for (const s of [-1.2, 1.2]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), post); l.position.set(s, 0.4, 0); b.add(l); } this.world.sides[0].add(b); } void e; }
+    for (const p of PORTALS) { const e = edgeById.get(p.id)!, right = p.off > 0, sd = right ? 1 : -1; for (const [st, off] of [[p.from - 42, 2.4], [p.from - 22, 2.4], [p.from - 2, 2.6]]) { const i = mainAt(st), w = sd * (wAt(main, i, 0) / 2 + off), X = main.x[i] + main.ty[i] * w, Y = main.y[i] - main.tx[i] * w, b = new THREE.Group(); toW(X, Y, Math.max(height(X, Y, 0), zAt(main, i, 0) - 0.6), b.position); b.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + sd * 0.25; const f = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), led[right ? 1 : 0]); f.position.set(0, 2.1, 0.1); const k = new THREE.Mesh(new THREE.BoxGeometry(3.15, 1.65, 0.16), post); k.position.y = 2.1; b.add(f, k); for (const s of [-1.2, 1.2]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), post); l.position.set(s, 0.4, 0); b.add(l); } this.world.sides[0].add(b); } void e; }
   }
 
   /** Iemand gaat door de breuk: hij klapt even open, ook voor wie er zelf niet door kan. */

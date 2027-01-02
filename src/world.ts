@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { TRACK, main, wAt, zAt, type Timeline } from './track';
+import { EDGES, J8_GAP, J8_LIP, TRACK, edgeById, exists, main, wAt, zAt, type Timeline } from './track';
 import { CELL, FIELD, NX, NY, X0, Y0, fbm, height, ridged, river, sstep } from './terrain';
 import { MARKERS, ROCKS, TREES, bendy, type Prop } from './scatter';
 import { blockers, type Car } from './sim';
@@ -83,7 +83,7 @@ export class World {
     this.conc = this.boxMapped(concrete, 0.14);
     const tm = this.terrainMaterial({ ground, groundN, road, roadN, rock, rockN, concrete });
     this.terrain(tm); this.outer(tm);
-    this.trees(trees); this.scatterRocks(); this.markers(); this.water(); this.dam(); this.summit(); this.landmarks();
+    this.trees(trees); this.scatterRocks(); this.markers(); this.water(); this.dam(); this.summit(); this.landmarks(); this.timbers();
     onStep(1);
   }
 
@@ -228,7 +228,7 @@ export class World {
     map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
     // Twee gekruiste vlakken; hoogte uit tools/nature.py
     const H = [19.03, 14.57, 10.08, 8.62], CS = 200, by = new Map<string, Prop[]>();
-    for (const t of TREES) { const k = `${t.kind}|${Math.floor(t.x / CS)}|${Math.floor(t.y / CS)}`; const l = by.get(k); if (l) l.push(t); else by.set(k, [t]); }
+    for (const t of TREES) { const k = `${t.kind}|${t.t ?? 2}|${Math.floor(t.x / CS)}|${Math.floor(t.y / CS)}`; const l = by.get(k); if (l) l.push(t); else by.set(k, [t]); }
     const geos = H.map((h, k) => {
       const p: number[] = [], uv: number[] = [], n: number[] = [], ix: number[] = [];
       for (let q = 0; q < 2; q++) { const a = (q * Math.PI) / 2, w = h / 4, dx = Math.cos(a) * w, dz = Math.sin(a) * w, b = p.length / 3;
@@ -250,7 +250,7 @@ export class World {
       let few = keep.length; if (this.past) { const w = (t: Prop) => (bendy(t.kind, t.s) ? 0 : Math.abs(Math.sin(t.x * 12.9 + t.y * 78.2)) < 0.16 ? 1 : 2); keep.sort((a, b) => w(a) - w(b)); few = keep.filter((t) => w(t) < 2).length; this.cut.push(...keep.slice(few)); }
       const im = new THREE.InstancedMesh(geos[kind], mat, keep.length); im.castShadow = !this.q.mobile;
       keep.forEach((t, i) => { toW(t.x, t.y, t.z, p); im.setMatrixAt(i, m4.compose(p, qn.setFromAxisAngle(up, t.rot), sc.set(t.s * 1.15, t.s, t.s * 1.15))); if (bendy(t.kind, t.s)) this.addLoose({ x: t.x, y: t.y, z: t.z, at: [[im, i, m4.clone()]], t: 0, ax: new THREE.Vector3(), tree: true }); im.setColorAt(i, col.setHSL(0.13 + (t.rot % 1) * 0.06, 0.12, 0.62 + (t.s - 0.75) * 0.35)); });
-      (this.treeMats[0] = mat); im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone(), all: keep.length, few }); this.group.add(im);
+      (this.treeMats[0] = mat); im.computeBoundingSphere(); this.forests.push({ m: im, c: im.boundingSphere!.center.clone(), all: keep.length, few }); (keep[0].t === undefined ? this.group : this.sides[keep[0].t]).add(im);
     }
   }
   /** Bomen die in het verleden gekapt zijn. */ protected cut: Prop[] = [];
@@ -258,13 +258,17 @@ export class World {
   /** Boommateriaal per tijdlijn; zonder tweede materiaal blijven de bomen gelijk. */ protected treeMats: THREE.Material[] = [];
   protected scatterRocks() {
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), CS = 300, by = new Map<string, Prop[]>();
-    for (const r of ROCKS) { const k = `${r.kind}|${Math.floor(r.x / CS)}|${Math.floor(r.y / CS)}`; const l = by.get(k); if (l) l.push(r); else by.set(k, [r]); }
+    for (const r of ROCKS) { const k = `${r.kind}|${r.t ?? 2}|${Math.floor(r.x / CS)}|${Math.floor(r.y / CS)}`; const l = by.get(k); if (l) l.push(r); else by.set(k, [r]); }
     for (const [k, l] of by) {
-      const src = this.rocks[+k[0]], im = new THREE.InstancedMesh(src.geometry, src.material, l.length); im.castShadow = im.receiveShadow = true;
+      const src = this.rocks[+k[0]], im = new THREE.InstancedMesh(src.geometry, +k[0] === 2 ? this.crag() : src.material, l.length); im.castShadow = im.receiveShadow = true;
       l.forEach((r, i) => im.setMatrixAt(i, m4.compose(toW(r.x, r.y, r.z, p), q.setFromEuler(e.set((r.rot * 7) % 0.6, r.rot, (r.rot * 3) % 0.5)), sc.setScalar(r.s))));
-      im.computeBoundingSphere(); this.group.add(im);
+      im.computeBoundingSphere(); (l[0].t === undefined ? this.group : this.sides[l[0].t]).add(im);
     }
   }
+
+  /** Rotswand achter een scheur staat vaak in tegenlicht: iets lichter gesteente, zodat de vorm leesbaar blijft. */
+  private cragMat: THREE.Material | null = null;
+  private crag() { if (this.cragMat) return this.cragMat; const src = this.rocks[2].material as THREE.MeshStandardMaterial, m = src.clone(); m.onBeforeCompile = (s, r) => { src.onBeforeCompile(s, r); s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb*vec3(.30,.33,.38);'); }; m.customProgramCacheKey = () => 'wand'; m.color.multiplyScalar(1.9); return (this.cragMat = m); }
 
   protected markers() {
     const posts: Loose[] = MARKERS.map((k) => ({ x: k.x, y: k.y, z: k.z, at: [], t: 0, ax: new THREE.Vector3(), tree: false })); posts.forEach((l) => this.addLoose(l));
@@ -301,7 +305,7 @@ export class World {
     for (const t of [0, 1] as Timeline[]) for (const s of [-1, 1]) this.along(3556, 3828, wall, t, t && this.past ? this.white : this.conc, s, -0.1);
     for (const s of [-1, 1]) this.along(3560, 3824, strip, 1, this.cyan, s, -0.1);
     // Future: verlichte randen op het boomdek en de lage brug
-    for (const [a, b] of [[790, 1165], [1868, 2060]]) for (const s of [-1, 1]) { this.along(a, b, [[0, -0.6], [0, 0.32], [0.3, 0.32], [0.3, -2.5]], 1, this.steel, s, 0.5); this.along(a, b, [[-0.02, 0.12], [-0.02, 0.2]], 1, this.cyan, s, 0.5); }
+    for (const [a, b] of [[1868, 2060]]) for (const s of [-1, 1]) { this.along(a, b, [[0, -0.6], [0, 0.32], [0.3, 0.32], [0.3, -2.5]], 1, this.steel, s, 0.5); this.along(a, b, [[-0.02, 0.12], [-0.02, 0.2]], 1, this.cyan, s, 0.5); }
     // Lampen (Future) en slanke palen (Present) op de kruin
     for (let st = 3575; st < 3825; st += 25) { const i = Math.round((st / main.to) * (main.n - 1)), o = main.wP[i] / 2 + 0.3, x = main.x[i] - main.ty[i] * -o, y = main.y[i] + main.tx[i] * -o, yaw = Math.atan2(main.ty[i], main.tx[i]);
       for (const t of [0, 1] as Timeline[]) { const g = new THREE.Group(); toW(x, y, zAt(main, i, t), g.position); g.rotation.y = yaw; const po = this.box(0.14, 5, 0.14, t ? this.steel : this.rust); po.position.y = 2.5; g.add(po); const la = this.box(0.18, 0.07, 1.6, t ? this.cyan : this.steel); la.position.set(0, 5, -0.6); g.add(la); this.sides[t].add(g); } }
@@ -339,7 +343,30 @@ export class World {
     for (const [x, y, r, w, h] of [[1316, 872, 0.9, 9, 2.6], [1296, 925, 0.7, 12, 3.4], [1225, 935, 0.4, 8, 2.1], [1180, 985, 0.5, 10, 2.8]]) { if (FIELD[0].road[Math.round((y - Y0) / 2) * NX + Math.round((x - X0) / 2)] < 2) continue; const b = this.box(w, h + 1, 0.6, this.conc); put(b, x, y, 0, h / 2 - 0.5, r); }
     const ch = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.9, 24, 14), this.conc); ch.castShadow = true; put(ch, 1290, 950, 2, 11);
     // Bochtborden bij de twee haarspelden
-    for (const [st, side] of [[1524, 1], [4086, -1], [1373, -1], [2728, 1], [3018, -1]]) for (const t of [0, 1] as Timeline[]) for (let k = -2; k <= 2; k++) { const i = Math.round(((st + k * 6 + 4) / main.to) * (main.n - 1)), o = side * (wAt(main, i, t) / 2 + 3), x = main.x[i] - main.ty[i] * o, y = main.y[i] + main.tx[i] * o, s = chevron(side > 0 ? -1 : 1, t, this.past); toW(x, y, height(x, y, t) + 1.2, s.position); s.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + side * 0.5; this.sides[t].add(s); }
+    for (const [st, side] of [[1524, 1], [4086, -1], [1373, -1], [2728, 1], [3018, -1]]) for (const t of [0, 1] as Timeline[]) for (let k = -2; k <= 2; k++) { const i = Math.round(((st + k * 6 + 4) / main.to) * (main.n - 1)), o = side * (wAt(main, i, t) / 2 + 3), x = main.x[i] - main.ty[i] * o, y = main.y[i] + main.tx[i] * o; if (TRACK.city || [0, 1].some((q) => FIELD[q].road[Math.round((y - Y0) / 2) * NX + Math.round((x - X0) / 2)] < 1)) continue; const s = chevron(side > 0 ? -1 : 1, t, this.past); toW(x, y, height(x, y, t) + 1.2, s.position); s.rotation.y = yawToW(Math.atan2(main.ty[i], main.tx[i])) + Math.PI + side * 0.5; this.sides[t].add(s); }
+  }
+
+  /** Houten schansen en bruggen bij alle sprongen: een plankendek op schragen dat bij de rand ophoudt, en een houten landing erachter. */
+  protected timbers() {
+    const K = [0, 1].map((t) => new Kit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), !this.q.mobile)), rn = (k: number) => { const v = Math.sin(k * 127.1 + 3.7) * 43758.5; return v - Math.floor(v); };
+    const deck = (e: typeof main, i0: number, i1: number, t: Timeline, o: { lip?: boolean; rail?: boolean; wall?: number; truss?: boolean }) => {
+      const k = K[t], [beam, plank, pale, rope] = t && !this.past ? [0x6a4b30, 0x94704a, 0xb08a5e, 0xd9b36a] : t ? [0xa8763e, 0xcf9c5c, 0xe0b679, 0xd8452a] : [0x5a4632, 0x80664a, 0x9b8060, 0xc8452e], at = (i: number, s: number, h: number) => { const j = Math.max(0, Math.min(e.n - 1, i)), f = Math.floor(j), u = j - f, q = Math.min(e.n - 1, f + 1), L = (a: Float32Array) => a[f] + (a[q] - a[f]) * u, z = t ? e.zF : e.zP; return [L(e.x) - L(e.ty) * s - 900, L(z) - 1490 + h, 650 - L(e.y) - L(e.tx) * s]; }, hw = (i: number) => wAt(e, Math.round(i), t) / 2 - 0.1;
+      // Planken: dwars op de weg, net boven het wegdek zodat de banden er niet doorheen zakken
+      const end = i1 - (o.lip ? 0.1 : 0); for (let i = i0, n = 0; i < end; i += 0.56 / e.step, n++) { const a = at(i, 0, 0), b = at(i + 0.4, 0, 0), g = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1, r = n * 7 + i0, wob = o.lip && i > i1 - 3 ? 0.6 : 0.25, c = rn(r); k.box(a[0], a[1] + 0.02, a[2], 0.5, 2 * hw(i) + (rn(r + 1) - 0.3) * wob * 2, 0.13, Math.atan2(-(b[2] - a[2]), b[0] - a[0]) + (rn(r + 2) - 0.5) * 0.03, c < 0.45 ? plank : c < 0.85 ? pale : beam, Math.atan2(b[1] - a[1], g)); }
+      if (o.lip) for (let n = 0; n < 9; n++) { const s = (n / 8 - 0.5) * 2 * (hw(i1) - 0.3), a = at(i1 - 0.9, s, -0.02), b = at(i1, s, 0.02), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1, x = (0.5 + rn(n + i1) * 1.3) / l; k.beam([a[0], a[1], a[2]], [b[0] + (b[0] - a[0]) * x, b[1] + (b[1] - a[1]) * x * 0.7, b[2] + (b[2] - a[2]) * x], 0.3, n % 2 ? beam : plank, 0.14); } // afgebroken uiteinden steken over de rand
+      const bay = 4.6 / e.step; for (const s of [-1, 1]) for (let i = i0, n = 0; i < i1 - 0.4; i += bay, n++) {
+        const j = Math.min(i1, i + bay), w = s * (hw(i) + 0.15), v = s * (hw(j) + 0.15); k.beam(at(i, w, -0.1), at(j, v, -0.1), 0.34, beam, 0.5);
+        const p = at(i, w, 0), ground = height(p[0] + 900, 650 - p[2], t) - 1490, foot = Math.max(3, o.wall ? o.wall : Math.min(9, p[1] - ground + 3)); k.beam(at(i, w, o.rail ? 1.25 : 0.45), at(i, w + s * foot * 0.12, -foot), 0.3, beam); if (foot > 4) { k.beam(at(i, w + s * 0.3, -1), at(j, v + s * foot * 0.1, -foot * 0.8), 0.2, beam); k.beam(at(j, v + s * 0.3, -1), at(i, w + s * foot * 0.1, -foot * 0.8), 0.2, plank); }
+        if (o.rail) { const gone = rn(n * 3 + i0 + s) < 0.16; if (!gone) { k.beam(at(i, w, 1.15), at(j, v, 1.15), 0.16, pale); k.beam(at(i, w, 0.65), at(j, v, 0.65), 0.12, plank); } }
+        if (n % 2 === 0) { const f = at(i, w, 1.5); k.box(f[0], f[1] + 0.35, f[2], 0.5, 0.05, 0.36, rn(n) * 3, rope); k.beam(at(i, w, 0.4), at(i, w, 2.05), 0.1, pale); } // vlaggetjes
+        if (o.truss && n % 3 === 1 && s > 0) { const H = 5.6; for (const q of [-1, 1]) { k.beam(at(i, q * (hw(i) + 0.3), -0.5), at(i, q * (hw(i) + 0.3), H), 0.34, beam); k.beam(at(i, q * (hw(i) + 0.3), H - 1.6), at(i, q * (hw(i) - 1.5), H), 0.2, plank); } k.beam(at(i, -hw(i) - 0.8, H), at(i, hw(i) + 0.8, H), 0.36, beam); } }
+      if (o.lip) for (let s = -hw(i1); s <= hw(i1) + 0.01; s += hw(i1) / 2) { const a = at(i1, s, 0); k.box(a[0], a[1] - 2.3, a[2], 0.3, 0.3, 4.4, 0, beam); k.beam(at(i1, s, -0.4), at(i1 - 3.4 / e.step, s, -2.6), 0.22, beam); }
+    };
+    const idx = (e: typeof main, st: number) => ((st - e.from) / (e.to - e.from)) * (e.n - 1);
+    for (const j of TRACK.jumps) { const e = edgeById.get(j.edge)!, lip = Math.round(idx(e, j.at)); for (const t of [0, 1] as Timeline[]) if (j.only === undefined || j.only === t) deck(e, lip - (j.run + 6) / e.step, lip, t, { lip: true, rail: true }); }
+    const j8 = edgeById.get('J8'); if (j8) for (const t of [0, 1] as Timeline[]) { deck(j8, J8_LIP - 34 / j8.step, J8_LIP, t, { lip: true, rail: true }); deck(j8, J8_LIP + J8_GAP + 1, J8_LIP + J8_GAP + 24 / j8.step, t, {}); }
+    for (const e of EDGES) if (e.gap && e.kind === 'side') for (const t of [0, 1] as Timeline[]) if (exists(e, 0, t)) { deck(e, 30 / e.step, e.gap[0], t, { lip: true, rail: true, wall: 8, truss: true }); deck(e, e.gap[1], e.gap[1] + 22 / e.step, t, { rail: true, wall: 6 }); }
+    K.forEach((k, t) => k.build(this.sides[t]));
   }
 
   /** Ankers en puin voor de drie secties. */

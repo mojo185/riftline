@@ -19,7 +19,7 @@ import { $, Hud, fmt } from './hud';
 import { SPECS, Sim, type Car, type ClassId, type SimEvent } from './sim';
 import { Net, cleanCode, cleanName, newCode, type StartMsg } from './net';
 import { WN, height, wallDist } from './terrain';
-import { DEFS, TRACK, WALL, main as road, useTrack, type Timeline, type TrackId } from './track';
+import { DEFS, EDGES, TRACK, WALL, main as road, useTrack, type Timeline, type TrackId } from './track';
 
 const coarse = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900;
 const Q: Quality = coarse ? { mobile: true, shadow: 1024, trees: 0.6, lod: 0.55, particles: 500 } : { mobile: false, shadow: 2048, trees: 1, lod: 1, particles: 1400 };
@@ -237,7 +237,7 @@ async function boot() {
 function debug() {
   Object.assign(window, { rift: {
     begin, loadTrack, cam, renderer, scene, get world() { return world; }, get rifts() { return rifts; }, get sim() { return sim; }, get me() { return me; }, get net() { return net; }, get mode() { return mode; }, tick, set auto(v: boolean) { auto = v; me.bot = v; }, info: () => renderer.info.render, road, h: height,
-    at(st: number, t: Timeline, v = 25) { const i = Math.round((st / road.to) * (road.n - 1)); mode = 'race'; sim.started = true; me.timeline = t; me.flash = false; me.branch = t ? Math.max(0, TRACK.rifts.findIndex((q) => st < q.out)) : -1; me.x = road.x[i]; me.y = road.y[i]; me.yaw = Math.atan2(road.ty[i], road.tx[i]); me.body.place(me.x, me.y, height(me.x, me.y, t), me.yaw, v); me.progress += st - me.station; me.station = me.prevStation = st; look(t); camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); me.lastPortal = sim.time; },
+    at(st: number, t: Timeline, v = 25, id = 'M') { const e = EDGES.find((q) => q.id === id)!, i = Math.round(((st - e.from) / (e.to - e.from)) * (e.n - 1)); mode = 'race'; sim.started = true; me.timeline = t; me.flash = false; me.branch = t ? Math.max(0, TRACK.rifts.findIndex((q) => st < q.out)) : -1; me.x = e.x[i]; me.y = e.y[i]; me.yaw = Math.atan2(e.ty[i], e.tx[i]); me.body.place(me.x, me.y, height(me.x, me.y, t), me.yaw, v); me.progress += st - me.station; me.station = me.prevStation = st; look(t); camYaw = me.yaw + Math.PI / 2; camP.set(0, 0, 0); me.lastPortal = sim.time; me.edge = e; me.route = e === road ? null : e; me.decided = id === 'M' ? -1 : e.from + me.lap * 10000; },
     run(sec: number) { for (let k = 0; k < sec * 30; k++) tick(1 / 30); draw(); },
   } });
 }

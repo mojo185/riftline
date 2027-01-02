@@ -1,4 +1,4 @@
-import { EDGES, J8_GAP, J8_LIP, TRACK, WALL, onTrack, wAt, zAt, type Edge, type Timeline } from './track';
+import { EDGES, exists, main, mainAt, J8_GAP, J8_LIP, TRACK, WALL, onTrack, wAt, zAt, type Edge, type Timeline } from './track';
 
 /** Hoogteveld van 1.800 x 1.300 m plus een rand, om de 2 m. */
 export const CELL = 2, X0 = -100, Y0 = -100, NX = 1001, NY = 751;
@@ -38,6 +38,7 @@ function build(t: Timeline): Field {
   for (const e of EDGES) {
     const stride = 1;
     for (let i = 0; i < e.n; i += stride) {
+      if (!exists(e, i, t) || (e.gap && i > e.gap[0] && i < e.gap[1])) continue;
       const gap = e.id === 'J8' && i > J8_LIP && i < J8_LIP + J8_GAP;
       const z = zAt(e, i, t), hw = wAt(e, i, t) / 2, x = e.x[i], y = e.y[i];
       const r = gap ? 14 : R, wide = i % 4 === 0;
@@ -49,13 +50,16 @@ function build(t: Timeline): Field {
         if (d > rr) continue;
         const k = iy * NX + ix, edge = d - hw + (e.kind === 'main' ? 0 : 0.4);
         // Hoogte langs de rijrichting bijschuiven, zodat het wegdek niet trapt.
-        const j = Math.min(e.n - 1, i + 1), slope = gap || (e.id === 'J8' && Math.abs(i - J8_LIP) < 3) ? 0 : (zAt(e, j, t) - z) / e.step;
+        const j = Math.min(e.n - 1, i + 1), slope = gap || e.gap?.[0] === i || (e.id === 'J8' && Math.abs(i - J8_LIP) < 3) ? 0 : (zAt(e, j, t) - z) / e.step;
         const zz = z + slope * Math.max(-e.step, Math.min(e.step, dx * e.tx[i] + dy * e.ty[i]));
         if (edge < best[k]) { best[k] = edge; bz[k] = zz; }
         if (wide && !gap) { const w = 1 / Math.pow(Math.max(1, edge + 1), 2.6); ws[k] += w; wz[k] += w * z; }
       }
     }
   }
+  // Ravijn: hoeveel de steile wand hier telt
+  const rv = TRACK.ravine, rw = rv ? new Float32Array(N) : null;
+  if (rv && rw) for (let i = mainAt(rv.from); i <= mainAt(rv.to); i += 2) { const st = (i / (main.n - 1)) * main.to, f = sstep(rv.from, rv.from + 70, st) * (1 - sstep(rv.to - 60, rv.to, st)), ix = Math.round((main.x[i] - X0) / CELL), iy = Math.round((main.y[i] - Y0) / CELL); for (let b = -22; b <= 22; b++) for (let a = -22; a <= 22; a++) { const k = (iy + b) * NX + ix + a, w = f * (1 - sstep(24, 44, Math.hypot(a, b) * CELL)); if (w > rw[k]) rw[k] = w; } }
   for (let iy = 0; iy < NY; iy++) for (let ix = 0; ix < NX; ix++) {
     const k = iy * NX + ix, x = X0 + ix * CELL, y = Y0 + iy * CELL, d = best[k];
     // Natuurlijk terrein: dal in het midden, twee toppen en randgebergte.
@@ -75,6 +79,7 @@ function build(t: Timeline): Field {
       const near = wz[k] / ws[k], a = sstep(6, 62, d);
       const bumps = (fbm(x / 13, y / 13, 4) * 2.6 + ridged(x / 60, y / 60, 4) * 7) * sstep(4, 34, d);
       v = (near + bumps) * (1 - a) + n * a;
+      if (rw && rw[k]) v += (Math.max(v, rv!.rim + fbm(x / 9, y / 9, 3) * 2.2) - v) * rw[k] * sstep(1, 7, d);
       // Aan de dalkant van de dam en in de canyon mag het terrein echt wegvallen.
       if (rd < 40 && y < 1075) v = v + (Math.min(v, canyon) - v) * sstep(2.5, 10, d) * (1 - sstep(24, 40, rd));
       if (lake < 1 && y > 1090) v = v + (Math.min(v, 1556) - v) * sstep(3, 12, d);
@@ -92,6 +97,7 @@ function city(t: Timeline): Field {
   EDGES.forEach((e: Edge, id) => {
     if (e.only !== undefined && e.only !== t) return; const cells: number[] = [];
     for (let i = 0; i < e.n; i++) {
+      if (!exists(e, i, t)) break;
       const hw = wAt(e, i, t) / 2, x = e.x[i], y = e.y[i], z = zAt(e, i, t), rr = i % 4 ? hw + 8 : R, j = Math.min(e.n - 1, i + 1), q = (zAt(e, j, t) - z) / e.step, slope = Math.abs(q) > 0.6 ? 0 : q;
       const x1 = Math.max(0, Math.ceil((x - rr - X0) / CELL)), x2 = Math.min(NX - 1, Math.floor((x + rr - X0) / CELL)), y1 = Math.max(0, Math.ceil((y - rr - Y0) / CELL)), y2 = Math.min(NY - 1, Math.floor((y + rr - Y0) / CELL));
       for (let iy = y1; iy <= y2; iy++) for (let ix = x1; ix <= x2; ix++) {
